@@ -1,5 +1,7 @@
 # MitralS
 
+![A drop passes through a valve that opens one way only. HTTPS for any web server, written in Blood](docs/MitralS.png)
+
 *[Español más abajo](#mitrals-en-español)*
 
 HTTPS for any web server, and for programs written in [Blood](https://blood-lang.org/). The name is
