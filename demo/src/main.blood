@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 anartz
+/// Says hello over HTTPS: `mitral_demo PORT DIR NAME...`
+namespace mitral_demo
+
+priv const SECOND: u64 = 1_000_000_000
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let port = (std.num.parse_u64(std.sys.Env.arg(0) ?? "") ?? 8443).to_u16()
+    let dir = std.sys.Env.arg(1) ?? "mitral-data"
+    let names: Vec<str> = []
+    let i: u64 = 2
+    while std.sys.Env.arg(i) is .Some(name) {
+        names.push(name)
+        i += 1
+    }
+    if names.is_empty() { names.push("localhost") }
+    let settings = mitral.Settings { source: .Local { title: "Mitral demo" }, names, dir: dir.clone() }
+    let door = mitral.Door.open(settings) catch { e => return stop(e.text()) }
+    defer mitral.Door.close(move door)
+    let listener = http.listen_on(http.LOOPBACK, port) catch { e => return stop("$e") }
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Stdio.write_out("https://localhost:$port  authority: $dir/authority.pem\n") ?? ()
+    // One at a time is enough to try it.
+    while true {
+        let fd = std.sys.Net.accept(listener) catch { _ => continue }
+        hello(door, move fd) ?? ()
+    }
+    0
+}
+
+priv fn stop(text: str) -> u8 needs { std.sys.Host } {
+    std.sys.Stdio.eprintln("mitral_demo: $text")
+    1
+}
+
+priv fn hello(door: mitral.Door, move fd: std.os.Fd) needs { std.sys.Host } fails { std.sys.IoError, tls.Error, mitral.Trouble, std.io.TooLong } {
+    let deadline = std.sys.Clock.now() + 10 * SECOND
+    let s = door.greet(move fd, deadline)? ?? return
+    defer http.Socket.close(move s)
+    // The head ends with an empty line.
+    while s.read_line(8192, deadline)? is .Some(line) {
+        if line.is_empty() || line.view_of() == b"\r" { break }
+    }
+    let text = "Hello over HTTPS\n"
+    s.write_all("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: ${text.len()}\r\nConnection: close\r\n\r\n$text", deadline)?
+}
