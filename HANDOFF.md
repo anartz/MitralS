@@ -56,7 +56,7 @@ many connections at once.
    pass WebSocket upgrades, set `X-Forwarded-Proto/-Host/-For` and *drop* the ones the client sent.
 6. Browsers, ARM (`--target aarch64-unknown-linux-gnu`), many connections, speed, a run of days.
 7. README in English first and Spanish second, examples, then a first release with a tag, so that
-   others can write `blood pkg add github:anartz/mitral@v0.1.0 --path lib`.
+   others can write `blood pkg add github:anartz/MitralS@v0.1.0 --path lib`.
 
 ## Tests that need no internet
 
@@ -108,4 +108,4 @@ What cost time here:
 - The name is MitralS, chosen by the owner and spelled exactly like that, in code too: the package and
   the namespace of the library are `MitralS`. A program can't be called so inside: `blood build` 0.0.23
   refuses a `main` whose namespace begins with a capital, though `blood check` takes it. So the demo is
-  `mitrals_demo`, and the program will be `mitrals`.
+  `mitrals_demo`, and the program will be `mitrals`. The repository is `github.com/anartz/MitralS`.
