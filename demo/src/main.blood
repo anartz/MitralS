@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 anartz
-/// Says hello over HTTPS: `mitral_demo PORT DIR NAME...`
-namespace mitral_demo
+/// Says hello over HTTPS: `mitrals_demo PORT DIR NAME...`
+namespace mitrals_demo
 
 priv const SECOND: u64 = 1_000_000_000
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let port = (std.num.parse_u64(std.sys.Env.arg(0) ?? "") ?? 8443).to_u16()
-    let dir = std.sys.Env.arg(1) ?? "mitral-data"
+    let dir = std.sys.Env.arg(1) ?? "MitralS-data"
     let names: Vec<str> = []
     let i: u64 = 2
     while std.sys.Env.arg(i) is .Some(name) {
@@ -15,9 +15,9 @@ pub fn main() -> u8 needs { std.sys.Host } {
         i += 1
     }
     if names.is_empty() { names.push("localhost") }
-    let settings = mitral.Settings { source: .Local { title: "Mitral demo" }, names, dir: dir.clone() }
-    let door = mitral.Door.open(settings) catch { e => return stop(e.text()) }
-    defer mitral.Door.close(move door)
+    let settings = MitralS.Settings { source: .Local { title: "MitralS demo" }, names, dir: dir.clone() }
+    let door = MitralS.Door.open(settings) catch { e => return stop(e.text()) }
+    defer MitralS.Door.close(move door)
     let listener = http.listen_on(http.LOOPBACK, port) catch { e => return stop("$e") }
     defer std.sys.Net.close_quiet(move listener)
     std.sys.Stdio.write_out("https://localhost:$port  authority: $dir/authority.pem\n") ?? ()
@@ -30,11 +30,11 @@ pub fn main() -> u8 needs { std.sys.Host } {
 }
 
 priv fn stop(text: str) -> u8 needs { std.sys.Host } {
-    std.sys.Stdio.eprintln("mitral_demo: $text")
+    std.sys.Stdio.eprintln("mitrals_demo: $text")
     1
 }
 
-priv fn hello(door: mitral.Door, move fd: std.os.Fd) needs { std.sys.Host } fails { std.sys.IoError, tls.Error, mitral.Trouble, std.io.TooLong } {
+priv fn hello(door: MitralS.Door, move fd: std.os.Fd) needs { std.sys.Host } fails { std.sys.IoError, tls.Error, MitralS.Trouble, std.io.TooLong } {
     let deadline = std.sys.Clock.now() + 10 * SECOND
     let s = door.greet(move fd, deadline)? ?? return
     defer http.Socket.close(move s)

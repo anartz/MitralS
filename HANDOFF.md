@@ -52,7 +52,7 @@ many connections at once.
 3. **Plain HTTP on the HTTPS port.** Somebody types `http://host:8400`. The first byte then isn't
    `0x16`; answer `308` to the same address with `https://` instead of cutting the line.
 4. **Port 80**: a function that answers `http-01` and sends everybody else to HTTPS.
-5. **The program**: `mitral --name cloud.example.org --to 127.0.0.1:3000`. Stream bodies both ways,
+5. **The program**: `mitrals --name cloud.example.org --to 127.0.0.1:3000`. Stream bodies both ways,
    pass WebSocket upgrades, set `X-Forwarded-Proto/-Host/-For` and *drop* the ones the client sent.
 6. Browsers, ARM (`--target aarch64-unknown-linux-gnu`), many connections, speed, a run of days.
 7. README in English first and Spanish second, examples, then a first release with a tag, so that
@@ -105,5 +105,7 @@ What cost time here:
 - Light: no standing threads, no polling, no C, small programs. Measure and write it down.
 - GPL-3.0-or-later headers, short plain comments, no abbreviations in names.
 - Keep keys readable for their owner only, and never write one to a log.
-- This lives at `github.com/anartz/mitral`. The name is a working one: ask the owner before the
-  first release.
+- The name is MitralS, chosen by the owner and spelled exactly like that, in code too: the package and
+  the namespace of the library are `MitralS`. A program can't be called so inside: `blood build` 0.0.23
+  refuses a `main` whose namespace begins with a capital, though `blood check` takes it. So the demo is
+  `mitrals_demo`, and the program will be `mitrals`.

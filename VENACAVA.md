@@ -1,7 +1,7 @@
 # Staying compatible with Vena Cava
 
 Vena Cava is a cloud server for a home, in Blood 0.0.23. It already builds with this library and
-serves its pages over it. It keeps a copy of `lib/` as `pkg/mitral`, so an update is: replace that
+serves its pages over it. It keeps a copy of `lib/` as `pkg/MitralS`, so an update is: replace that
 folder, `blood pkg lock`, `blood check && blood test`.
 
 ## What it calls
@@ -33,11 +33,11 @@ grow beyond `Fs, Net, Poll, Clock, Random`.
 
 ```blood
 // main.blood, when the server starts
-let source: mitral.Source = if o.names.is_empty() { .Plain }
+let source: MitralS.Source = if o.names.is_empty() { .Plain }
     else if !o.cert.is_empty() { .Files { chain: o.cert.clone(), key: o.key.clone() } }
     else if !o.email.is_empty() { .Automatic { directory: "", contact: o.email.clone() } }
     else { .Local { title: "Vena Cava" } }
-let door = mitral.Door.open(mitral.Settings { source, names: o.names.clone(), dir: "${o.data}/https" })?
+let door = MitralS.Door.open(MitralS.Settings { source, names: o.names.clone(), dir: "${o.data}/https" })?
 ...
 scope {
     let keeper = fork { door.keep() }      // must return at once for a plain door
@@ -74,7 +74,7 @@ truthfully. Its options are `--https NAME,NAME`, `--https home`, `--email`, `--c
 ## To try both together
 
 Vena Cava's source isn't in this package, as it is changing at the moment; ask the owner for it. It
-has a `workspace.blood` with `members: [".", "pkg/mitral"]`. With it:
+has a `workspace.blood` with `members: [".", "pkg/MitralS"]`. With it:
 
 ```sh
 blood build venacava.main --opt s -o venacava

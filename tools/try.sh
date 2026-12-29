@@ -7,7 +7,7 @@ set -u
 cd "$(dirname "$0")/.."
 work=$(mktemp -d); port=${PORT:-18443}; bad=0
 demo=${1:-$work/demo}
-[ $# -gt 0 ] || blood build mitral_demo.main --opt s -o "$demo" || exit 1
+[ $# -gt 0 ] || blood build mitrals_demo.main --opt s -o "$demo" || exit 1
 "$demo" $port "$work/data" localhost cloud.local 127.0.0.1 > "$work/log" 2>&1 & server=$!
 trap 'kill $server 2>/dev/null; rm -rf "$work"' EXIT
 for _ in $(seq 50); do [ -s "$work/log" ] && break; sleep 0.1; done
