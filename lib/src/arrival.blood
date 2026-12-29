@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 anartz
 /// A connection on its way through the door. The first bytes decide what becomes of it: TLS 1.3,
 /// TLS 1.2, a check by a public authority, or a browser that forgot the `s` of `https`.

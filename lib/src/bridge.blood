@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 anartz
 /// How `Door.greet` serves clients that only speak TLS 1.2. What it gives back is a socket of
 /// Blood's own library, which knows 1.3 alone. So the client talks to a line of this library, a

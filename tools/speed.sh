@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 anartz
 # Measures speed and memory in front of nginx, in less than a minute. Usage: tools/speed.sh [PROGRAM]
 # Needs nginx, wrk, curl and python3.

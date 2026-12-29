@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 anartz
 # Starts the demo and lets several TLS clients talk to it. Usage: tools/try.sh [DEMO-PROGRAM]
 # Needs curl, openssl and python3. Exits with 1 if anything is wrong.

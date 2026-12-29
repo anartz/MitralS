@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 anartz
 # A web server to stand behind Mitral in tests. It shows what arrives, byte by byte where that matters.
 import socket, sys, threading, time, hashlib, base64

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 anartz
 # Clients of all manners for a long time. Writes one line in each minute. Arguments: port, process, minutes.
 import ssl, socket, sys, time, random, os, threading, hashlib, base64

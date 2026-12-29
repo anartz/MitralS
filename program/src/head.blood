@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 anartz
 /// Requests and answers on their way through: what has to be left out, what has to be added, and
 /// where they end. Lines go on as the bytes that they are, as not everybody writes them in UTF-8. Both are read strictly, so that this program and the one behind it can't be

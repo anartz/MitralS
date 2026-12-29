@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 anartz
 # Checks the program MitralS from the outside. Arguments: the port for HTTPS, for HTTP, and the authority's file.
 import socket, ssl, sys, time, hashlib, base64, os, select

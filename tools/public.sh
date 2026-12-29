@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 anartz
 # Checks the program with certificates of a public authority, played by Pebble. It needs no internet.
 # Usage: PEBBLE=FOLDER tools/public.sh [PROGRAM]

@@ -174,7 +174,7 @@ What cost time here, found with 0.0.23:
 
 - English first, Spanish second, in texts, pictures and documentation.
 - Light: no standing threads, no polling, no C, small programs. Measure and write it down.
-- GPL-3.0-or-later headers, short plain comments, no abbreviations in names.
+- MIT headers, short plain comments, no abbreviations in names.
 - Keep keys readable for their owner only, and never write one to a log.
 - The name is MitralS, chosen by the owner and spelled exactly like that, in code too: the package and
   the namespace of the library are `MitralS`. A program can't be called so inside: `blood build` 0.0.26

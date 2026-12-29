@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 anartz
 /// One connection of a client, and for each of its requests one to the program behind. Nothing
 /// here waits: `Visit.step` does what can be done now, and the poller tells when to call it again.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 anartz
 # Opens many connections, each with one request, keeps them open, and asks again at the end. Arguments: port, authority, how many, version.
 import asyncio, ssl, sys, time, os

@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 anartz
 # Checks the program from the outside, with both versions of TLS. Usage: tools/program.sh [PROGRAM...]
 # Behind a program there can be more words, such as an emulator in front of it:

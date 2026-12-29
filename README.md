@@ -130,7 +130,7 @@ PEBBLE=folder tools/public.sh    # certificates of a public authority, played by
 - `tools/program.sh` also passes on an emulated PC of 2008 and an emulated Raspberry Pi 4.
 - **Not checked**: Let's Encrypt itself, other browsers, real ARM hardware, IPv6, a run of days.
 
-GPL-3.0-or-later.
+[MIT](LICENSE).
 
 ---
 
@@ -245,4 +245,4 @@ Las órdenes están [más arriba](#checked).
 - **Sin comprobar**: Let's Encrypt de verdad, otros navegadores, un ARM real, IPv6, días seguidos en
   marcha.
 
-GPL-3.0-or-later.
+[MIT](LICENSE).

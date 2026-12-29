@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 anartz
 /// Certificates from a public authority, without anybody's help (ACME, RFC 8555). The authority
 /// wants to see that a name leads here before it vouches for it: with a certificate made just

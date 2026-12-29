@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 anartz
 /// MitralS stands in front of any web server on this computer and gives it HTTPS. One thread
 /// serves all visits. There is a second one only while new certificates are being fetched.

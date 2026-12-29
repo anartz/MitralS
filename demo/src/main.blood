@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 anartz
 /// Says hello over HTTPS: `mitrals_demo PORT DIR NAME...`
 namespace mitrals_demo

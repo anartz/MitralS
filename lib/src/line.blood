@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 anartz
 /// A connection that has been let in, whichever way it is protected. Nothing here ever waits:
 /// a program that serves many connections with one thread can use it as it is, together with

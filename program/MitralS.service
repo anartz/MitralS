@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 anartz
 # For systemd: change the line with ExecStart, copy this to /etc/systemd/system/, and then
 #   systemctl enable --now MitralS

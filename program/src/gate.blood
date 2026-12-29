@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 anartz
 /// The one loop that serves all visits. It sleeps in the poller until one of them has something
 /// to do, or until the time of one is over.

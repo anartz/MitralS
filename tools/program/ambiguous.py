@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 anartz
 # Requests that two programs could read in two ways, which is how one is smuggled within another.
 # MitralS has to refuse them or to pass on only what is clear. All are sent at once, each with a host
