@@ -1,6 +1,6 @@
 # Staying compatible with Vena Cava
 
-Vena Cava is a cloud server for a home, in Blood 0.0.23. It already builds with this library and
+Vena Cava is a cloud server for a home, in Blood 0.0.26. It already builds with this library and
 serves its pages over it. It keeps a copy of `lib/` as `pkg/MitralS`, so an update is: replace that
 folder, `blood pkg lock`, `blood check && blood test`.
 

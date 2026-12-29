@@ -2,7 +2,7 @@
 // Copyright (C) 2026 anartz
 Workspace {
     members: ["lib", "demo", "program"]
-    toolchain: "0.0.23"
+    toolchain: "0.0.26"
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
     ]

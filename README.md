@@ -19,7 +19,7 @@ home, or from files.
 
 ## The program
 
-Needs Linux and Blood 0.0.23.
+Needs Linux and Blood 0.0.26.
 
 ```sh
 blood build mitrals.main --opt s -o MitralS
@@ -103,17 +103,17 @@ the same on yours.
 
 | | |
 |---|---|
-| Size of the program | 1.8 MB |
+| Size of the program | 1.7 MB |
 | Memory when nobody is there | 4 MB |
 | Wake-ups when nobody is there | one an hour, after a dozen in the first hour |
-| Small answers | 16,900 a second (16,800 to 17,100) |
-| New visitors, each with a handshake | 2,930 a second (2,860 to 3,040) |
-| One big file, TLS 1.3 | 1,039 MB a second (949 to 1,052) |
-| One big file, TLS 1.2 | 721 MB a second (699 to 749) |
-| 5,000 connections that are kept open | 12.2 kB each (11.9 to 12.7) |
+| Small answers | 18,900 a second (18,400 to 19,100) |
+| New visitors, each with a handshake | 2,880 a second (2,830 to 2,920) |
+| One big file, TLS 1.3 | 1,033 MB a second (1,011 to 1,076) |
+| One big file, TLS 1.2 | 776 MB a second (722 to 797) |
+| 5,000 connections that are kept open | 12.2 kB each (12.1 to 12.8) |
 | A visit at its worst, stuck in both directions | 184 kB |
 
-One thread does all this. nginx alone, without encryption, gives 123,000 small answers.
+One thread does all this. nginx alone, without encryption, gives 120,000 small answers.
 
 ## Checked
 
@@ -151,7 +151,7 @@ o de ficheros.
 
 ## El programa
 
-Necesita Linux y Blood 0.0.23.
+Necesita Linux y Blood 0.0.26.
 
 ```sh
 blood build mitrals.main --opt s -o MitralS
@@ -221,17 +221,17 @@ lo mismo en la tuya.
 
 | | |
 |---|---|
-| Tamaño del programa | 1,8 MB |
+| Tamaño del programa | 1,7 MB |
 | Memoria cuando no hay nadie | 4 MB |
 | Despertares cuando no hay nadie | uno por hora, tras una docena en la primera |
-| Respuestas pequeñas | 16.900 por segundo (de 16.800 a 17.100) |
-| Visitantes nuevos, cada uno con su saludo TLS | 2.930 por segundo (de 2.860 a 3.040) |
-| Un fichero grande, TLS 1.3 | 1.039 MB por segundo (de 949 a 1.052) |
-| Un fichero grande, TLS 1.2 | 721 MB por segundo (de 699 a 749) |
-| 5.000 conexiones que se quedan abiertas | 12,2 kB cada una (de 11,9 a 12,7) |
+| Respuestas pequeñas | 18.900 por segundo (de 18.400 a 19.100) |
+| Visitantes nuevos, cada uno con su saludo TLS | 2.880 por segundo (de 2.830 a 2.920) |
+| Un fichero grande, TLS 1.3 | 1.033 MB por segundo (de 1.011 a 1.076) |
+| Un fichero grande, TLS 1.2 | 776 MB por segundo (de 722 a 797) |
+| 5.000 conexiones que se quedan abiertas | 12,2 kB cada una (de 12,1 a 12,8) |
 | Una visita en el peor caso, atascada en los dos sentidos | 184 kB |
 
-Todo esto lo hace un solo hilo. nginx solo, sin cifrar, da 123.000 respuestas pequeñas.
+Todo esto lo hace un solo hilo. nginx solo, sin cifrar, da 120.000 respuestas pequeñas.
 
 ## Comprobado
 

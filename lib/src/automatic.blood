@@ -16,6 +16,8 @@ priv const PAUSE_MIN: i64 = 3_600_000_000_000
 priv const PAUSE_MAX: i64 = 24 * 3_600_000_000_000
 /// How long the authority may take for one step.
 priv const STEP_TIME: u64 = 180_000_000_000
+/// How many milliseconds it may take for one answer, and how long that may be.
+priv const ANSWER_TIME: u64 = 30_000
 priv const ANSWER_MAX: u64 = 262_144
 
 /// Names that only mean something at home. No public authority vouches for them.
@@ -34,10 +36,6 @@ priv fn directory_or_default(directory: str) -> str { if directory.is_empty() { 
 
 /// What the authority answered, and what is needed to ask it something.
 priv struct Office {
-    pool: http.Pool
-    roots: tls.TrustStore
-    /// Whether it may be at an address at home. That is only for authorities that somebody chose.
-    near: bool
     /// The key of the account, which is all that proves who asks.
     key: [u8; 32]
     account: str
@@ -49,10 +47,24 @@ priv struct Office {
     patience: i64
 }
 
-priv fn office_close(move o: Office) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let Office { pool, key, .. } = move o
+priv fn office_close(move o: Office) {
+    let Office { key, .. } = move o
     std.crypto.Wipe.wipe_in_place(mut key)
-    pool.close()
+}
+
+/// The certificates by which to recognize the authority.
+priv layer Known(source: std.sys.RootSource): std.sys.TlsRoots {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } { source.clone() }
+}
+
+/// Those in the file `roots`, or else the ones that this system trusts.
+priv fn known_roots(roots: str) -> std.sys.RootSource needs { std.sys.Fs, std.sys.TlsRoots } fails { Trouble } {
+    if roots.is_empty() {
+        return std.sys.TlsRoots.system_roots() catch { _ => fail Trouble.Refused { text: "this system has no list of authorities to trust" } }
+    }
+    let pem = std.sys.Fs.read(roots) catch { e => fail Trouble.Disk { error: e } }
+    let _ = tls.TrustStore.from_pem(pem) catch { _ => fail Trouble.Damaged { path: roots.clone() } }
+    .Pem { bytes: std.bytes.Bytes.from_vec(move pem) }
 }
 
 priv fn url_text(data: [u8]) -> str { std.enc.base64_str(data, .UrlNoPad) }
@@ -60,13 +72,7 @@ priv fn url_text(data: [u8]) -> str { std.enc.base64_str(data, .UrlNoPad) }
 priv fn quoted(text: str) -> str { std.json.encode(text) }
 
 /// The value of a header, or an empty text.
-priv fn header_of(r: http.FetchReply, name: str) -> str {
-    for line in r.headers.split("\n") {
-        let cut = line.find(":") ?? continue
-        if std.text.ascii_lower_str(line[..cut].trim()) == name { return line[cut + 1..].trim().clone() }
-    }
-    ""
-}
+priv fn header_of(r: http.ClientResponse, name: str) -> str { r.headers.get(name) ?? "" }
 
 /// The public half of the account's key, as the authority wants it. The order of the fields is
 /// given by RFC 7638, as its digest names the account.
@@ -94,7 +100,7 @@ priv fn raw_signature(der: [u8]) -> [u8; 64] fails { Trouble } {
 }
 
 /// What the authority said, without anything that could upset a log or a page.
-priv fn said(r: http.FetchReply) -> str {
+priv fn said(r: http.ClientResponse) -> str {
     let text = std.text.from_utf8_lossy(r.body)
     let c = std.json.Cursor.new(text)
     let detail = c.str_or("detail", "") ?? ""
@@ -119,19 +125,20 @@ priv fn plain_words(text: str) -> str {
     out
 }
 
-priv fn Office.fetch(mut o: Office, url: str, method: http.Method, body: str) -> http.FetchReply
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup } fails { Trouble } {
-    let request = http.FetchRequest {
-        url: url.clone()
+priv fn Office.fetch(mut o: Office, url: str, method: http.Method, body: str) -> http.ClientResponse
+    needs { http.Client } fails { Trouble } {
+    let headers = http.ClientHeaders.new()
+    headers.set("User-Agent", "MitralS") ?? ()
+    if !body.is_empty() { headers.set("Content-Type", "application/jose+json") ?? () }
+    let request = http.ClientRequest {
         method
-        headers: if body.is_empty() { "User-Agent: MitralS\r\n" } else { "User-Agent: MitralS\r\nContent-Type: application/jose+json\r\n" }
-        body: if body.is_empty() { .Empty } else { .Text { value: body.clone() } }
-        max_bytes: ANSWER_MAX
-        timeout_ms: 30_000
-        max_redirects: 0
-        allow_private_ips: o.near
+        url: url.clone()
+        headers
+        body: if body.is_empty() { .Empty } else { .Text { data: body.clone() } }
+        timeout: http.ClientTimeout { connect_ms: ANSWER_TIME, headers_ms: ANSWER_TIME, total_ms: ANSWER_TIME, idle_ms: ANSWER_TIME }
+        max_response_bytes: ANSWER_MAX
     }
-    let reply = o.pool.send(request, o.roots) catch { e => fail Trouble.Refused { text: "the authority can't be reached: ${plain_words("$e")}" } }
+    let reply = http.Client.execute(request) catch { e => fail Trouble.Refused { text: "the authority can't be reached: ${plain_words("$e")}" } }
     let nonce = header_of(reply, "replay-nonce")
     if !nonce.is_empty() { o.nonce = nonce }
     o.patience = patience_in(header_of(reply, "retry-after"))
@@ -142,8 +149,8 @@ priv fn Office.fetch(mut o: Office, url: str, method: http.Method, body: str) ->
 priv fn patience_in(text: str) -> i64 { std.num.min<u64>(http.parse_retry_after_secs(text) ?? 0, 604_800).to_i64() }
 
 /// Sends something that is signed with the key of the account. An empty `payload` only asks.
-priv fn Office.post(mut o: Office, url: str, payload: str) -> http.FetchReply
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup } fails { Trouble } {
+priv fn Office.post(mut o: Office, url: str, payload: str) -> http.ClientResponse
+    needs { http.Client } fails { Trouble } {
     let tries: u64 = 0
     while true {
         if o.nonce.is_empty() {
@@ -172,15 +179,8 @@ priv fn text_in(c: std.json.Cursor, name: str) -> str fails { Trouble } {
 }
 
 /// Gets to know the authority, and shows it the account's key. It makes an account if there is none.
-priv fn office_open(directory: str, contact: str, roots: str, key: [u8; 32]) -> Office
-    needs { std.sys.Fs, std.sys.TlsRoots, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup } fails { Trouble } {
-    let trusted = if roots.is_empty() {
-        tls.TrustStore.system() catch { _ => fail Trouble.Refused { text: "this system has no list of authorities to trust" } }
-    } else {
-        let pem = std.sys.Fs.read(roots) catch { e => fail Trouble.Disk { error: e } }
-        tls.TrustStore.from_pem(pem) catch { _ => fail Trouble.Damaged { path: roots.clone() } }
-    }
-    let o = Office { pool: http.Pool.new(1, 30_000), roots: trusted, near: !directory.is_empty(), key, account: "", nonce: "", new_nonce: "", new_account: "", new_order: "", patience: 0 }
+priv fn office_open(directory: str, contact: str, key: [u8; 32]) -> Office needs { http.Client } fails { Trouble } {
+    let o = Office { key, account: "", nonce: "", new_nonce: "", new_account: "", new_order: "", patience: 0 }
     match move (try introduce(mut o, directory_or_default(directory), contact)) {
         .Ok(_) => o
         .Err(e) => {
@@ -191,7 +191,7 @@ priv fn office_open(directory: str, contact: str, roots: str, key: [u8; 32]) -> 
 }
 
 priv fn introduce(mut o: Office, directory: str, contact: str)
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup } fails { Trouble } {
+    needs { http.Client } fails { Trouble } {
     let reply = o.fetch(directory, .Get, "")?
     if reply.status != 200 { fail Trouble.Refused { text: "the authority refused: ${said(reply)}" } }
     let list = std.json.Cursor.new(reply.body)
@@ -213,8 +213,8 @@ priv fn Office.rest(o: Office, round: i64) needs { std.sys.Clock } {
 }
 
 /// Asks for something until its status is none of `busy`.
-priv fn Office.settled(mut o: Office, url: str, busy: Vec<str>) -> http.FetchReply
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup } fails { Trouble } {
+priv fn Office.settled(mut o: Office, url: str, busy: Vec<str>) -> http.ClientResponse
+    needs { http.Client, std.sys.Clock } fails { Trouble } {
     let end = std.sys.Clock.now() + STEP_TIME
     let round: i64 = 0
     while true {
@@ -233,7 +233,7 @@ priv struct Gain { chain: str, key: [u8; 32] }
 
 /// Shows the authority one name, in the way called `kind`.
 priv fn Door.prove(d: Door, mut o: Office, place: str, kind: str)
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup } fails { Trouble } {
+    needs { http.Client, std.sys.Clock, std.sys.Random } fails { Trouble } {
     let reply = o.post(place, "")?
     let c = std.json.Cursor.new(reply.body)
     // The authority remembers for a while that it has seen a name.
@@ -282,7 +282,7 @@ priv fn Door.forget_trials(d: Door) {
 
 /// Everything from the order to the certificate.
 priv fn Door.order(d: Door, mut o: Office, kind: str) -> Gain
-    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup } fails { Trouble } {
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Trouble } {
     if d.take_up(mut o)? is .Some(g) { return g }
     let wanted: Vec<str> = []
     for name in d.settings.names { wanted.push("{\"type\":\"dns\",\"value\":${quoted(name)}}") }
@@ -309,7 +309,7 @@ priv fn Door.order(d: Door, mut o: Office, kind: str) -> Gain
 
 /// Goes on with an order from before the program ended, if there is one that can be used.
 priv fn Door.take_up(d: Door, mut o: Office) -> Option<Gain>
-    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup } fails { Trouble } {
+    needs { http.Client, std.sys.Fs, std.sys.Clock } fails { Trouble } {
     let path = "${d.settings.dir}/order.pem"
     let text = std.sys.Fs.read_text(path) catch { _ => return .None }
     // It is tried only once.
@@ -324,7 +324,7 @@ priv fn Door.take_up(d: Door, mut o: Office) -> Option<Gain>
 }
 
 priv fn Door.collect(d: Door, mut o: Office, c: std.json.Cursor, key: [u8; 32]) -> Gain
-    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup } fails { Trouble } {
+    needs { http.Client } fails { Trouble } {
     if text_in(c, "status")? != "valid" { fail Trouble.Refused { text: "the authority doesn't give the certificate" } }
     let reply = o.post(text_in(c, "certificate")?, "")?
     let chain = std.text.from_utf8(reply.body) catch { _ => fail Trouble.Refused { text: "the authority's certificate can't be read" } }
@@ -338,9 +338,12 @@ priv fn attempt(d: Door, directory: str, contact: str) -> Batch
     let past = past_attempts(d, directory)
     let failures = past.failures + 1
     d.note_attempt(directory, failures, pause_after(failures))?
-    provide { http.DnsLookup } {
-        let key = d.account_key(directory)?
-        let o = office_open(directory, contact, d.settings.roots, key)?
+    let key = d.account_key(directory)?
+    let source = known_roots(d.settings.roots)?
+    // An address at home is only for authorities that somebody chose.
+    let config = http.ClientFetchConfig { allow_private_ips: !directory.is_empty() }
+    provide { http.DnsLookup, Known(source), http.ClientFetch(config) } {
+        let o = office_open(directory, contact, key)?
         let got = try d.order(mut o, BY_TLS)
         if got is .Err(_) && d.settings.port_80 {
             d.forget_trials()

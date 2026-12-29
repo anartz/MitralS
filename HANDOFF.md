@@ -109,18 +109,38 @@ requests on purpose, so that clients learn to try again. Give it its own root th
 trust store: `Settings.roots`, or `--roots` for the program. `tools/public.sh` does all that. Don't
 test against Let's Encrypt's real server.
 
-## Blood 0.0.23
+## Blood 0.0.26
 
-The version is the owner's choice: keep to exactly that one (`toolchain: "0.0.23"`).
+**Always the newest version of Blood**, here and in Vena Cava: that is the owner's rule. On 29 December
+2026 it is 0.0.26 (`toolchain: "0.0.26"`).
 
-    https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz
-    SHA-256 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+    https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz
+    SHA-256 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
 
-Unpack it to `~/.blood/toolchains/v0.0.23` and run `blood toolchain default 0.0.23` with it. A newer
-default `blood` refuses the pin. In that folder, `share/skill/SKILL.md`, `std.sig` and `pkg.sig`
-describe the language and every function of this version. Most examples on the web are for others.
+Unpack it to `~/.blood/toolchains/v0.0.26` and run `blood toolchain default 0.0.26` with it. In that
+folder, `share/skill/SKILL.md`, `std.sig` and `pkg.sig` describe the language and every function of this
+version. Most examples on the web are for others.
 
-What cost time here:
+When there is a newer one, change `toolchain` in `workspace.blood`, run `blood pkg lock`, mend what `blood check`
+refuses, repeat all checks, and measure the speeds in the README again. Both repositories change
+together, as Vena Cava has a copy of `lib/`.
+
+From 0.0.23 to 0.0.26 only `automatic.blood` had to change: `http.Pool` is gone, and the authority is
+asked through `http.Client` now (`http.ClientFetch`, with a new connection for each question, so that
+nothing stays open or waits in between). Both versions, measured five times each and taking turns:
+
+| | 0.0.23 | 0.0.26 |
+|---|---|---|
+| Size of the program | 1,789,704 bytes | 1,678,000 bytes |
+| Small answers | 17,238 a second | 18,914 |
+| New visitors, each with a handshake | 3,029 a second | 2,884 |
+| One big file, TLS 1.3 | 1,008 MB a second | 1,033 |
+| One big file, TLS 1.2 | 775 MB a second | 776 |
+| Memory of an idle connection | 12.4 kB | 12.2 kB |
+
+Handshakes got a little slower. The least of 0.0.23 (2,931) is above the most of 0.0.26 (2,922).
+
+What cost time here, found with 0.0.23:
 
 - `linear` values (`Fd`, `TlsServer`, `Socket`, `Task`) must be used up on every way out. `defer`
   is the easy way.
@@ -157,7 +177,7 @@ What cost time here:
 - GPL-3.0-or-later headers, short plain comments, no abbreviations in names.
 - Keep keys readable for their owner only, and never write one to a log.
 - The name is MitralS, chosen by the owner and spelled exactly like that, in code too: the package and
-  the namespace of the library are `MitralS`. A program can't be called so inside: `blood build` 0.0.23
+  the namespace of the library are `MitralS`. A program can't be called so inside: `blood build` 0.0.26
   refuses a `main` whose namespace begins with a capital, though `blood check` takes it. So the program
   is `mitrals`, and the demo `mitrals_demo`. The repository is `github.com/anartz/MitralS`.
 - Ask the owner before the first release.
