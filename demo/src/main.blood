@@ -6,6 +6,10 @@ namespace mitrals_demo
 priv const SECOND: u64 = 1_000_000_000
 
 pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.tasks.PoolTasks } { serve() }
+}
+
+priv fn serve() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     let port = (std.num.parse_u64(std.sys.Env.arg(0) ?? "") ?? 8443).to_u16()
     let dir = std.sys.Env.arg(1) ?? "MitralS-data"
     let names: Vec<str> = []
@@ -21,10 +25,15 @@ pub fn main() -> u8 needs { std.sys.Host } {
     let listener = http.listen_on(http.LOOPBACK, port) catch { e => return stop("$e") }
     defer std.sys.Net.close_quiet(move listener)
     std.sys.Stdio.write_out("https://localhost:$port  authority: $dir/authority.pem\n") ?? ()
-    // One at a time is enough to try it.
-    while true {
-        let fd = std.sys.Net.accept(listener) catch { _ => continue }
-        hello(door, move fd) ?? ()
+    scope {
+        // Renews the certificates in time, and lets in clients that only know TLS 1.2.
+        let keeper = fork { door.keep() }
+        // One at a time is enough to try it.
+        while true {
+            let fd = std.sys.Net.accept(listener) catch { _ => continue }
+            hello(door, move fd) ?? ()
+        }
+        keeper.cancel()
     }
     0
 }

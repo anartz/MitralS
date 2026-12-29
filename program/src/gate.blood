@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 anartz
+/// The one loop that serves all visits. It sleeps in the poller until one of them has something
+/// to do, or until the time of one is over.
+namespace mitrals
+
+priv const SECURE: std.sys.Token = std.sys.Token { raw: 0 }
+priv const PLAIN: std.sys.Token = std.sys.Token { raw: 1 }
+priv const NEWS: std.sys.Token = std.sys.Token { raw: 2 }
+/// Each visit has two tokens from here on: one for the client and one for the program behind.
+priv const FIRST: u64 = 16
+/// How long nobody is let in after the system had no more files.
+priv const BREATH: u64 = SECOND / 5
+
+priv struct Gate {
+    poll: std.sys.Poller
+    visits: Vec<Option<Visit>>
+    /// The empty places in `visits`.
+    free: Vec<u64>
+    /// Those who could go on at once, but had their turn.
+    again: Vec<u64>
+    /// Before this time, nobody's time is over.
+    soonest: u64
+    most: u64
+    /// The most visits that there were at once since memory was given back.
+    crowd: u64
+    /// Whether the poller looks for new clients.
+    open: bool
+    /// From when on to let in clients again.
+    reopen: u64
+    /// What was said last about the certificates.
+    said: str
+}
+
+/// How many visits fit into the files that this program may open. Each needs two.
+priv fn most_visits() -> u64 needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("/proc/self/limits") ?? ""
+    let at = text.find("Max open files") ?? return 400
+    let rest = text[at + 14..].trim_start()
+    let files = std.num.parse_u64(rest[..rest.find(" ") ?? rest.len()]) ?? 1024
+    std.num.max<u64>(std.num.min<u64>(files, 65_536) / 2, 32) - 24
+}
+
+/// Lets the system find out about clients that vanish without a word, as phones do that lose their
+/// network. It asks after two silent minutes, and gives up after three more.
+priv fn watch_over(fd: std.os.Fd) needs { std.os.Libc } {
+    // SO_KEEPALIVE, then TCP_KEEPIDLE, TCP_KEEPINTVL and TCP_KEEPCNT.
+    let wanted: [(i32, i32, i32); 4] = [(1, 9, 1), (6, 4, 120), (6, 5, 30), (6, 6, 6)]
+    for (level, name, value) in wanted { let _ = try std.os.Libc.setsockopt(fd.borrow().raw_fd(), level, name, std.os.SockOpt { value }, 4) }
+}
+
+/// Who called.
+priv fn caller(fd: std.os.Fd) -> str needs { std.os.Libc } {
+    let at = std.os.SockAddrIn { len: 0, family: 0, port: 0, addr: 0, zero: [0; 120] }
+    let room = std.os.SockLen { len: 128 }
+    let _ = std.os.Libc.getpeername(fd.borrow().raw_fd(), mut at, mut room) catch { _ => return "unknown" }
+    address_text(at)
+}
+
+/// The address as the system of Linux gives it. The new ones have 16 bytes, and old ones are often
+/// inside of a new one.
+priv fn address_text(at: std.os.SockAddrIn) -> str {
+    if at.len == 2 { return "${at.addr & 255}.${at.addr >> 8 & 255}.${at.addr >> 16 & 255}.${at.addr >> 24}" }
+    let ip: [u8; 16] = [0; 16]
+    for i in 0..16 { ip[i] = at.zero[i] }
+    let mapped = ip[10] == 0xff && ip[11] == 0xff
+    for i in 0..10 { if ip[i] != 0 { mapped = false } }
+    if mapped { return "${ip[12]}.${ip[13]}.${ip[14]}.${ip[15]}" }
+    std.sys.Ipv6Addr.from_octets(ip).text()
+}
+
+/// Serves until the program ends.
+priv fn serve(door: MitralS.Door, places: Vec<std.sys.SocketAddr>, secure: std.os.Fd, plain: Option<std.os.Fd>, port: u16)
+    needs { std.sys.Host, std.os.Libc, std.tasks.Tasks } fails { Wrong } {
+    let poll = std.sys.Poll.open() catch { e => fail Wrong { text: "can't wait for clients: $e" } }
+    let g = Gate { poll: move poll, visits: Vec.new_linear(), free: [], again: [], soonest: std.u64.MAX, most: most_visits(), crowd: 0, open: false, reopen: 0, said: "" }
+    let failed = try serve_all(mut g, door, places, secure, plain, port)
+    let Gate { poll: spent, visits, .. } = move g
+    for one in move visits { if move one is .Some(v) { visit_close(move v) } }
+    std.sys.Poll.close(mut spent) ?? ()
+    failed?
+}
+
+priv fn serve_all(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>, secure: std.os.Fd, plain: Option<std.os.Fd>, port: u16)
+    needs { std.sys.Host, std.os.Libc, std.tasks.Tasks } fails { Wrong } {
+    door.tell(std.sys.Poller.waker(mut g.poll, NEWS) catch { e => fail Wrong { text: "can't wait for news: $e" } })
+    let bell = std.sys.Poller.waker(mut g.poll, NEWS) catch { e => fail Wrong { text: "can't wait for news: $e" } }
+    defer std.sys.Waker.release(move bell)
+    std.sys.Net.set_nonblocking(secure, true) ?? ()
+    if plain is .Some(fd) { std.sys.Net.set_nonblocking(fd, true) ?? () }
+    tell_news(mut g, door)
+    let done = std.sync.Atomic.new(false)
+    while true {
+        // Getting certificates takes a while, and nobody has to wait for it. The thread for that
+        // is only there as long: whoever waits beside others is woken again and again.
+        scope {
+            let work = fork { tend(door, bell, done) }
+            serve_until(mut g, door, places, secure, plain, port, std.u64.MAX, done)
+            work.join_ok()
+        }
+        serve_until(mut g, door, places, secure, plain, port, std.sys.Clock.now() + door.pause().to_u64(), done)
+    }
+}
+
+priv fn tend(door: MitralS.Door, bell: std.sys.Waker, done: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    door.look_after()
+    done.store(true, .Release)
+    bell.wake()
+}
+
+priv fn tell_news(mut g: Gate, door: MitralS.Door) needs { std.sys.Stdio } {
+    let text = news(door.status())
+    if text != g.said { say(text) }
+    g.said = text
+}
+
+/// Serves until `end`, or until the other thread is done.
+priv fn serve_until(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>, secure: std.os.Fd, plain: Option<std.os.Fd>, port: u16, end: u64, done: std.sync.Atomic<bool>)
+    needs { std.sys.Host, std.os.Libc } {
+    let events: Vec<std.sys.PollEvent> = []
+    let rung = false
+    while !rung {
+        open_gate(mut g, secure, plain)
+        events.clear()
+        let now = std.sys.Clock.now()
+        if now >= end { return }
+        let next = std.num.min<u64>(std.num.min<u64>(g.soonest, end), if g.open { std.u64.MAX } else { g.reopen })
+        let pause: Option<u64> = if !g.again.is_empty() || next <= now { .Some(0) } else if next == std.u64.MAX { .None } else { .Some(next - now) }
+        if (try std.sys.Poll.wait(mut g.poll, mut events, pause)) is .Err(_) { std.sys.Clock.sleep(std.time.Duration { ns: 100_000_000 }) }
+        let turns = std.mem.replace(mut g.again, [])
+        for i in turns { take_turn(mut g, door, places, i, false) }
+        for e in events {
+            match e.token.raw {
+                0 => let_in(mut g, door, places, secure, plain, false, port)
+                1 => let_in(mut g, door, places, secure, plain, true, port)
+                2 => {
+                    tell_news(mut g, door)
+                    if done.swap(false, .AcqRel) { rung = true }
+                }
+                raw => if raw >= FIRST { take_turn(mut g, door, places, (raw - FIRST) / 2, (raw - FIRST) % 2 == 1) }
+            }
+        }
+        if std.sys.Clock.now() >= g.soonest { look_at_clock(mut g, door, places) }
+    }
+}
+
+/// Looks for clients again when there is room for them.
+priv fn open_gate(mut g: Gate, secure: std.os.Fd, plain: Option<std.os.Fd>) needs { std.sys.Poll, std.sys.Clock } {
+    if g.open || g.reopen > std.sys.Clock.now() { return }
+    let look = std.sys.Interest.of(.Readable)
+    std.sys.Poll.register_fd(mut g.poll, secure.borrow(), SECURE, look) ?? ()
+    if plain is .Some(fd) { std.sys.Poll.register_fd(mut g.poll, fd.borrow(), PLAIN, look) ?? () }
+    g.open = true
+}
+
+/// Leaves new clients waiting until `reopen`. The system keeps them for a while.
+priv fn close_gate(mut g: Gate, secure: std.os.Fd, plain: Option<std.os.Fd>, reopen: u64) needs { std.sys.Poll } {
+    if g.open {
+        std.sys.Poll.deregister_fd(mut g.poll, secure.borrow()) ?? ()
+        if plain is .Some(fd) { std.sys.Poll.deregister_fd(mut g.poll, fd.borrow()) ?? () }
+    }
+    g.open = false
+    g.reopen = reopen
+}
+
+priv fn is_full(g: Gate) -> bool { g.visits.len() - g.free.len() >= g.most }
+
+/// Gives memory back to the system when most of a crowd has left.
+priv fn give_back(mut g: Gate) {
+    let here = g.visits.len() - g.free.len()
+    if g.crowd < 128 || here > g.crowd / 4 { return }
+    g.crowd = here
+    let _ = std.mem.trim_heap()
+}
+
+/// Lets in those who wait at one of the ports.
+priv fn let_in(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>, secure: std.os.Fd, plain: Option<std.os.Fd>, from_plain: bool, port: u16)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    for _ in 0..64 {
+        if is_full(g) && !make_room(mut g, door, places) { return close_gate(mut g, secure, plain, std.u64.MAX) }
+        let got = if !from_plain { try std.sys.Net.accept_nonblocking(secure) } else if plain is .Some(fd) { try std.sys.Net.accept_nonblocking(fd) } else { return }
+        match move got {
+            .Err(e) => {
+                // Without more files in the system, others have to leave first.
+                if e.kind != .WouldBlock { close_gate(mut g, secure, plain, std.sys.Clock.now() + BREATH) }
+                return
+            }
+            .Ok(fd) => {
+                let address = caller(fd)
+                watch_over(fd)
+                let came = if from_plain { try door.receive_plain(move fd, port) } else { try door.receive(move fd) }
+                match move came {
+                    .Ok(arrival) => place_visit(mut g, door, places, visit_new(move arrival, address))
+                    .Err(_) => {}
+                }
+            }
+        }
+    }
+}
+
+priv fn place_visit(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>, move v: Visit) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let i = g.free.pop() ?? g.visits.len()
+    if i == g.visits.len() { g.visits.push(.None) }
+    put_visit(mut g, i, move v)
+    g.crowd = std.num.max<u64>(g.crowd, g.visits.len() - g.free.len())
+    take_turn(mut g, door, places, i, false)
+}
+
+priv fn put_visit(mut g: Gate, i: u64, move v: Visit) needs { std.sys.Net } {
+    let nothing = std.mem.replace(mut g.visits[i], .Some(move v))
+    if move nothing is .Some(old) { visit_close(move old) }
+}
+
+/// Lets go of a visit.
+priv fn end_visit(mut g: Gate, i: u64, move v: Visit) needs { std.sys.Net } {
+    visit_close(move v)
+    g.free.push(i)
+    give_back(mut g)
+    if !g.open && g.reopen == std.u64.MAX { g.reopen = 0 }
+}
+
+/// Goes on with one visit as far as it can.
+priv fn take_turn(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>, i: u64, news: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if i >= g.visits.len() { return }
+    match move std.mem.replace(mut g.visits[i], .None) {
+        .None => {}
+        .Some(v) => {
+            let step = visit_step(mut v, door, places, mut g.poll, FIRST + 2 * i, news)
+            if step == .Over { return end_visit(mut g, i, move v) }
+            if step == .Again && !g.again.contains(i) { g.again.push(i) }
+            g.soonest = std.num.min<u64>(g.soonest, v.due)
+            put_visit(mut g, i, move v)
+        }
+    }
+}
+
+/// Ends the visits that can best be spared, if there are any, and of those the oldest. It ends some
+/// at once, as looking for them takes time.
+priv fn make_room(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let turn = NEVER
+    let first = now
+    for one in g.visits {
+        if one is .Some(v) {
+            let its = turn_to_go(v, now)
+            if its < turn || its == turn && v.since < first {
+                turn = its
+                first = v.since
+            }
+        }
+    }
+    if turn == NEVER { return false }
+    let last = first + (now - first) / 32
+    for i in 0..g.visits.len() {
+        match move std.mem.replace(mut g.visits[i], .None) {
+            .None => {}
+            .Some(v) => {
+                if turn_to_go(v, now) != turn || v.since > last { put_visit(mut g, i, move v) } else {
+                    // It is told properly, but nobody waits for its answer.
+                    if visit_late(mut v) == .Again { let _ = visit_step(mut v, door, places, mut g.poll, FIRST + 2 * i, false) }
+                    end_visit(mut g, i, move v)
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Ends those whose time is over, and finds out when the next one's is. Looking at all of them
+/// twice in a second is enough.
+priv fn look_at_clock(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    g.soonest = std.u64.MAX
+    for i in 0..g.visits.len() {
+        match move std.mem.replace(mut g.visits[i], .None) {
+            .None => {}
+            .Some(v) => {
+                if v.due > now {
+                    g.soonest = std.num.min<u64>(g.soonest, std.num.max<u64>(v.due, now + SECOND / 2))
+                    put_visit(mut g, i, move v)
+                } else if visit_late(mut v) == .Over { end_visit(mut g, i, move v) } else {
+                    put_visit(mut g, i, move v)
+                    take_turn(mut g, door, places, i, false)
+                }
+            }
+        }
+    }
+}

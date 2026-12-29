@@ -1,0 +1,592 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 anartz
+/// One connection of a client, and for each of its requests one to the program behind. Nothing
+/// here waits: `Visit.step` does what can be done now, and the poller tells when to call it again.
+/// Bodies go through piece by piece, and whoever is slow slows down the other side.
+namespace mitrals
+
+priv const SECOND: u64 = 1_000_000_000
+/// How long the different parts of a visit may take.
+priv const HANDSHAKE_TIME: u64 = 15 * SECOND
+priv const HEAD_TIME: u64 = 30 * SECOND
+priv const IDLE_TIME: u64 = 120 * SECOND
+priv const CONNECT_TIME: u64 = 10 * SECOND
+/// This one begins again with every piece.
+priv const PIECE_TIME: u64 = 600 * SECOND
+priv const LEAVE_TIME: u64 = 10 * SECOND
+/// Most clients have introduced themselves after this time, even by a slow network.
+priv const SLOW: u64 = 2 * SECOND
+/// See `turn_to_go`.
+priv const NEVER: u64 = 4
+/// So many rounds in one go. After that it is somebody else's turn.
+priv const ROUNDS: u64 = 32
+/// How much of the next requests is read while one is being answered.
+priv const AHEAD: u64 = 16_384
+
+@derive(Copy, Eq)
+priv enum Phase {
+    /// Before a request, or in the middle of its head.
+    Waiting
+    Connecting
+    /// The program behind has the request, but hasn't answered yet.
+    Asked
+    Answering
+    /// It isn't HTTP any more.
+    Tunnel
+    Leaving
+}
+
+/// What the present time limit is for.
+@derive(Copy, Eq)
+priv enum Limit { Handshake, Idle, Head, Connect, Piece, None, Leave }
+
+priv enum Stage {
+    /// Only while something is being done with it.
+    Away
+    Coming { arrival: MitralS.Arrival }
+    In { talk: Talk }
+}
+
+priv struct Talk {
+    line: MitralS.Line
+    program: Option<MitralS.Line>
+    /// The connection to the program while it is being made, and whether the poller said that
+    /// there is news of it.
+    dial: Option<std.os.Fd>
+    dial_news: bool
+    /// Changes with every connection to the program. Their numbers may be the same.
+    turn: u64
+    phase: Phase
+    /// Which of the addresses of the program is being tried.
+    place: u64
+    /// What came from the client but wasn't used yet, and what is on its way to the program.
+    rx: std.bytes.Bytes
+    up: std.bytes.Bytes
+    /// The same for the other direction.
+    back: std.bytes.Bytes
+    down: std.bytes.Bytes
+    ask: Ask
+    sending: Body
+    giving: Body
+    /// Whether the body of the request, or of the answer, goes on in chunks.
+    up_chunked: bool
+    down_chunked: bool
+    /// Whether the connection to the client ends after this answer.
+    closes: bool
+    /// Whether something of an answer has gone to the client.
+    begun: bool
+}
+
+priv struct Visit {
+    stage: Stage
+    address: str
+    limit: Limit
+    /// When this limit began, and when it is over.
+    since: u64
+    due: u64
+    client_look: std.sys.Interest
+    program_look: std.sys.Interest
+}
+
+@derive(Copy, Eq)
+priv enum Step { Stays, Again, Over }
+
+priv fn visit_new(move arrival: MitralS.Arrival, address: str) -> Visit needs { std.sys.Clock } {
+    let none = std.sys.Interest.empty()
+    let now = std.sys.Clock.now()
+    Visit { stage: .Coming { arrival: move arrival }, address: address.clone(), limit: .Handshake, since: now, due: now + HANDSHAKE_TIME, client_look: none, program_look: none }
+}
+
+priv fn visit_close(move v: Visit) needs { std.sys.Net } {
+    let Visit { stage, .. } = move v
+    stage_close(move stage)
+}
+
+priv fn stage_close(move s: Stage) needs { std.sys.Net } {
+    match move s {
+        .Away => {}
+        .Coming { arrival } => arrival.close()
+        .In { talk } => {
+            let Talk { line, program, dial, .. } = move talk
+            line.close()
+            if move dial is .Some(fd) { std.sys.Net.close_quiet(move fd) }
+            if move program is .Some(p) { p.close() }
+        }
+    }
+}
+
+priv fn put_stage(mut v: Visit, move s: Stage) needs { std.sys.Net } { stage_close(std.mem.replace(mut v.stage, move s)) }
+
+/// How soon this visit has to go when there is no room for another one: 0 comes first, and
+/// `NEVER` is never.
+priv fn turn_to_go(v: Visit, now: u64) -> u64 {
+    let slow = now - v.since > SLOW
+    match v.limit {
+        // Whoever says nothing is worth the least.
+        .Handshake => if slow { 0 } else { 2 }
+        .Head | .Leave => if slow { 0 } else { 3 }
+        // Whoever was served may come back in a moment, but whoever wasn't yet is more important.
+        .Idle => if v.stage is .In { talk } && talk.begun { 1 } else if slow { 0 } else { 3 }
+        _ => NEVER
+    }
+}
+
+/// Does all that can be done without waiting, and tells the poller what to look for. `news` tells
+/// whether the poller said something about the connection to the program.
+priv fn visit_step(mut v: Visit, door: MitralS.Door, places: Vec<std.sys.SocketAddr>, mut poll: std.sys.Poller, token: u64, news: bool) -> Step
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let result: Step = .Stays
+    match move std.mem.replace(mut v.stage, .Away) {
+        .Away => return .Over
+        .Coming { arrival } => match move door.advance(move arrival) {
+            .Gone => return .Over
+            .Waiting { arrival: later } => put_stage(mut v, .Coming { arrival: move later })
+            .Open { line } => {
+                let ask = Ask { minor: 1, head_only: false, upgrade: false, closes: false }
+                let empty = std.bytes.Bytes.new()
+                put_stage(mut v, .In { talk: Talk {
+                    line: move line, program: .None, dial: .None, dial_news: false, turn: 0, phase: .Waiting, place: 0, rx: empty.clone(), up: empty.clone(), back: empty.clone(), down: empty
+                    ask, sending: no_body(), giving: no_body(), up_chunked: false, down_chunked: false, closes: false, begun: false
+                } })
+            }
+        }
+        other => put_stage(mut v, move other)
+    }
+    let client = std.sys.Interest.of(.Readable)
+    let program = std.sys.Interest.empty()
+    let client_fd: i32 = -1
+    let program_fd: i32 = -1
+    match move std.mem.replace(mut v.stage, .Away) {
+        .Away => return .Over
+        .Coming { arrival } => {
+            if arrival.wants_write() { client = client.with(.Writable) }
+            client_fd = arrival.fd()
+            put_stage(mut v, .Coming { arrival: move arrival })
+        }
+        .In { talk } => {
+            let moved = false
+            let going: Step = .Again
+            let rounds: u64 = 0
+            talk.dial_news = news
+            while going == .Again && rounds < ROUNDS {
+                let turn = talk.turn
+                going = talk_round(mut talk, v.address, places)
+                if going == .Again { moved = true }
+                rounds += 1
+                // The poller forgets a connection by itself once it is closed.
+                if talk.turn != turn { v.program_look = std.sys.Interest.empty() }
+            }
+            let limit = limit_of(talk)
+            if limit != v.limit || moved && limit == .Piece {
+                v.limit = limit
+                v.since = std.sys.Clock.now()
+                v.due = v.since.saturating_add(time_of(limit))
+            }
+            client = client_wish(talk)
+            client_fd = talk.line.fd()
+            if talk.program is .Some(p) {
+                program = program_wish(talk, p)
+                program_fd = p.fd()
+            }
+            if talk.dial is .Some(fd) {
+                program = std.sys.Interest.of(.Writable)
+                program_fd = fd.borrow().raw_fd()
+            }
+            put_stage(mut v, .In { talk: move talk })
+            if going == .Over { return .Over }
+            result = going
+        }
+    }
+    if (try MitralS.watch(mut poll, client_fd, std.sys.Token { raw: token }, mut v.client_look, client)) is .Err(_) { return .Over }
+    if program_fd >= 0 && (try MitralS.watch(mut poll, program_fd, std.sys.Token { raw: token + 1 }, mut v.program_look, program)) is .Err(_) { return .Over }
+    result
+}
+
+priv fn time_of(l: Limit) -> u64 {
+    match l {
+        .Handshake => HANDSHAKE_TIME
+        .Idle => IDLE_TIME
+        .Head => HEAD_TIME
+        .Connect => CONNECT_TIME
+        .Piece => PIECE_TIME
+        .Leave => LEAVE_TIME
+        .None => std.u64.MAX
+    }
+}
+
+priv fn limit_of(t: Talk) -> Limit {
+    match t.phase {
+        .Waiting => if t.line.wants_write() { .Piece } else if t.rx.is_empty() { .Idle } else { .Head }
+        .Connecting => .Connect
+        // How long the program behind thinks about its answer is its own business.
+        .Asked => if t.sending.frame == .Over && t.up.is_empty() { .None } else { .Piece }
+        .Answering => if t.down.is_empty() && !t.line.wants_write() { .None } else { .Piece }
+        .Tunnel => .None
+        .Leaving => .Leave
+    }
+}
+
+/// Whether the body of the request is still on its way.
+priv fn is_sending(t: Talk) -> bool { t.sending.frame != .Over }
+
+priv fn client_wish(t: Talk) -> std.sys.Interest {
+    let out = std.sys.Interest.empty()
+    let reads = match t.phase {
+        .Waiting => t.down.is_empty() || !t.line.wants_write()
+        .Connecting => false
+        .Asked | .Answering => if is_sending(t) { t.up.is_empty() } else { t.rx.len() < AHEAD }
+        .Tunnel => t.up.is_empty()
+        .Leaving => true
+    }
+    if reads { out = out.with(.Readable) }
+    if t.line.wants_write() { out = out.with(.Writable) }
+    out
+}
+
+priv fn program_wish(t: Talk, p: MitralS.Line) -> std.sys.Interest {
+    let out = std.sys.Interest.empty()
+    if t.phase == .Asked || t.down.is_empty() { out = out.with(.Readable) }
+    if p.wants_write() { out = out.with(.Writable) }
+    out
+}
+
+/// One round. `Again` means that something moved.
+priv fn talk_round(mut t: Talk, address: str, places: Vec<std.sys.SocketAddr>) -> Step needs { std.sys.Net } {
+    if t.phase == .Leaving { return if t.line.leave() is .Blocked { .Stays } else { .Over } }
+    let moved = false
+    // First what is waiting to leave.
+    if t.line.wants_write() && t.line.flush() is .Failed { return .Over }
+    if !t.down.is_empty() {
+        match t.line.write(t.down.view_of()) {
+            .Moved => {
+                t.down.clear()
+                moved = true
+            }
+            .Blocked => {}
+            _ => return .Over
+        }
+    }
+    if t.phase != .Connecting { moved = push_up(mut t) || moved }
+    match t.phase {
+        .Waiting => {
+            if !t.down.is_empty() { return .Stays }
+            // Empty lines before a request are harmless, and some clients send them.
+            while t.rx.len() >= 2 && t.rx.byte(0) == '\r' && t.rx.byte(1) == '\n' { t.rx.consume(2) }
+            match hear_request(t.rx.view_of(), address) {
+                .More => match t.line.read(mut t.rx) {
+                    .Moved => return .Again
+                    .Blocked => return if moved { .Again } else { .Stays }
+                    .Ended => {
+                        t.line.finish()
+                        t.phase = .Leaving
+                        return .Again
+                    }
+                    .Failed => return .Over
+                }
+                .Bad { status } => {
+                    t.begun = false
+                    return answer_self(mut t, status, "This request can't be understood.")
+                }
+                .Whole { head, ask, body, used } => {
+                    t.rx.consume(used)
+                    t.up.push_bytes(head.view_of())
+                    t.up_chunked = body.frame == .Chunked
+                    t.sending = body
+                    t.closes = ask.closes
+                    t.ask = ask
+                    t.begun = false
+                    t.place = 0
+                    return go_there(mut t, places)
+                }
+            }
+        }
+        .Connecting => return arrive_there(mut t, places)
+        .Tunnel => return tunnel_round(mut t, moved)
+        _ => {}
+    }
+    match pull_up(mut t) {
+        .Over => return .Over
+        .Again => moved = true
+        .Stays => {}
+    }
+    match pull_down(mut t) {
+        .Over => .Over
+        .Again => .Again
+        .Stays => if moved { .Again } else { .Stays }
+    }
+}
+
+/// Ends the connection to the program behind.
+priv fn end_program(mut t: Talk) needs { std.sys.Net } {
+    let before = std.mem.replace(mut t.program, .None)
+    if move before is .Some(p) { p.close() }
+    let dial = std.mem.replace(mut t.dial, .None)
+    if move dial is .Some(fd) { std.sys.Net.close_quiet(move fd) }
+    t.turn += 1
+}
+
+/// Answers in place of the program, and ends the connection after that.
+priv fn answer_self(mut t: Talk, status: str, text: str) -> Step needs { std.sys.Net } {
+    end_program(mut t)
+    t.rx.clear()
+    t.up.clear()
+    t.down.clear()
+    // In the middle of an answer nothing else can be said.
+    if t.begun { return .Over }
+    let _ = t.line.write(own_answer(status, text))
+    t.line.finish()
+    t.phase = .Leaving
+    .Again
+}
+
+priv fn put_program(mut t: Talk, move fd: std.os.Fd) needs { std.sys.Net } {
+    let before = std.mem.replace(mut t.program, .Some(MitralS.Line.plain(move fd)))
+    if move before is .Some(old) { old.close() }
+    t.phase = .Asked
+}
+
+/// Begins to connect to the program, at the present place or one after it.
+priv fn go_there(mut t: Talk, places: Vec<std.sys.SocketAddr>) -> Step needs { std.sys.Net } {
+    end_program(mut t)
+    while t.place < places.len() {
+        match move (try std.sys.Net.connect_start(places[t.place])) {
+            .Ok(.Connected { fd }) => {
+                put_program(mut t, move fd)
+                return .Again
+            }
+            .Ok(.InProgress { fd }) => {
+                let nothing = std.mem.replace(mut t.dial, .Some(move fd))
+                if move nothing is .Some(old) { std.sys.Net.close_quiet(move old) }
+                t.dial_news = false
+                t.phase = .Connecting
+                return .Again
+            }
+            .Err(_) => t.place += 1
+        }
+    }
+    answer_self(mut t, "502 Bad Gateway", "The program behind this server doesn't answer. Is it running?")
+}
+
+/// Looks whether the program has taken the connection.
+priv fn arrive_there(mut t: Talk, places: Vec<std.sys.SocketAddr>) -> Step needs { std.sys.Net } {
+    if !t.dial_news { return .Stays }
+    t.dial_news = false
+    let dial = std.mem.replace(mut t.dial, .None)
+    match move dial {
+        .None => return .Over
+        .Some(fd) => {
+            if (try std.sys.Net.connect_finish(fd)) is .Ok(_) {
+                put_program(mut t, move fd)
+                return .Again
+            }
+            std.sys.Net.close_quiet(move fd)
+        }
+    }
+    t.place += 1
+    go_there(mut t, places)
+}
+
+/// Sends to the program what waits for it, and tells whether something moved.
+priv fn push_up(mut t: Talk) -> bool needs { std.sys.Net } {
+    let taken = std.mem.replace(mut t.program, .None)
+    match move taken {
+        .None => false
+        .Some(p) => {
+            let moved = false
+            let broken = p.wants_write() && p.flush() is .Failed
+            if !broken && !t.up.is_empty() {
+                match p.write(t.up.view_of()) {
+                    .Moved => {
+                        t.up.clear()
+                        moved = true
+                    }
+                    .Blocked => {}
+                    _ => broken = true
+                }
+            }
+            if broken && (is_sending(t) || !t.up.is_empty()) {
+                // It wants to hear no more, but perhaps it has answered already.
+                t.up.clear()
+                t.sending = no_body()
+                t.closes = true
+                moved = true
+            }
+            let nothing = std.mem.replace(mut t.program, .Some(move p))
+            if move nothing is .Some(old) { old.close() }
+            moved
+        }
+    }
+}
+
+/// Reads from the program, or from nobody if there is none.
+priv fn read_program(mut t: Talk, into_down: bool) -> MitralS.Flow needs { std.sys.Net } {
+    let taken = std.mem.replace(mut t.program, .None)
+    match move taken {
+        .None => .Failed
+        .Some(p) => {
+            let flow = if into_down { p.read(mut t.down) } else { p.read(mut t.back) }
+            let nothing = std.mem.replace(mut t.program, .Some(move p))
+            if move nothing is .Some(old) { old.close() }
+            flow
+        }
+    }
+}
+
+/// Brings the body of the request closer to the program. Without one, it only notices when the
+/// client leaves.
+priv fn pull_up(mut t: Talk) -> Step needs { std.sys.Net } {
+    if is_sending(t) {
+        if !t.up.is_empty() { return .Stays }
+        if !t.rx.is_empty() {
+            let before = t.rx.len()
+            let piece = std.bytes.Bytes.new()
+            take_body(mut t.sending, mut t.rx, mut piece) catch { _ => return answer_self(mut t, "400 Bad Request", "This request can't be understood.") }
+            if t.rx.len() < before || !is_sending(t) {
+                put_piece(piece.view_of(), t.up_chunked, !is_sending(t), mut t.up)
+                return .Again
+            }
+        }
+    } else if t.rx.len() >= AHEAD { return .Stays }
+    match t.line.read(mut t.rx) {
+        .Moved => .Again
+        .Blocked => .Stays
+        // Whoever has left doesn't need an answer any more.
+        _ => .Over
+    }
+}
+
+/// Brings the answer closer to the client.
+priv fn pull_down(mut t: Talk) -> Step needs { std.sys.Net } {
+    if t.phase == .Asked {
+        match hear_answer(t.back.view_of(), t.ask) {
+            .More => return match read_program(mut t, false) {
+                .Moved => .Again
+                .Blocked => .Stays
+                _ => answer_self(mut t, "502 Bad Gateway", "The program behind this server left without an answer.")
+            }
+            .Bad => return answer_self(mut t, "502 Bad Gateway", "The program behind this server gave an answer that can't be understood.")
+            .Early { head, used } => {
+                t.back.consume(used)
+                t.down.push_bytes(head.view_of())
+            }
+            .Changed { head, used } => {
+                t.back.consume(used)
+                t.down.push_bytes(head.view_of())
+                t.begun = true
+                t.phase = .Tunnel
+            }
+            .Whole { head, body, chunked, closes, used } => {
+                t.back.consume(used)
+                t.down.push_bytes(head.view_of())
+                t.giving = body
+                t.down_chunked = chunked
+                t.closes = t.closes || closes
+                t.begun = true
+                t.phase = .Answering
+            }
+        }
+        return .Again
+    }
+    if t.phase != .Answering || !t.down.is_empty() { return .Stays }
+    if t.giving.frame == .Over { return end_answer(mut t) }
+    if !t.back.is_empty() {
+        let before = t.back.len()
+        let piece = std.bytes.Bytes.new()
+        take_body(mut t.giving, mut t.back, mut piece) catch { _ => return .Over }
+        let over = t.giving.frame == .Over
+        if t.back.len() < before || over {
+            put_piece(piece.view_of(), t.down_chunked, over, mut t.down)
+            return .Again
+        }
+    }
+    match read_program(mut t, false) {
+        .Moved => .Again
+        .Blocked => .Stays
+        .Ended => {
+            // Cut off in the middle: the client has to see that this isn't all.
+            if t.giving.frame != .Open { return .Over }
+            t.giving = no_body()
+            put_piece("", t.down_chunked, true, mut t.down)
+            .Again
+        }
+        .Failed => .Over
+    }
+}
+
+/// After an answer: the next request, or the end.
+priv fn end_answer(mut t: Talk) -> Step needs { std.sys.Net } {
+    end_program(mut t)
+    if t.closes || is_sending(t) {
+        t.line.finish()
+        t.phase = .Leaving
+        return .Again
+    }
+    // Those who keep the connection for later shouldn't cost much.
+    if t.rx.is_empty() { t.rx = std.bytes.Bytes.new() }
+    t.up = std.bytes.Bytes.new()
+    t.back = std.bytes.Bytes.new()
+    t.down = std.bytes.Bytes.new()
+    t.phase = .Waiting
+    .Again
+}
+
+/// Carries bytes both ways, whatever they mean.
+priv fn tunnel_round(mut t: Talk, pushed: bool) -> Step needs { std.sys.Net } {
+    let moved = pushed
+    let ended = false
+    if t.up.is_empty() {
+        if !t.rx.is_empty() {
+            std.mem.swap(mut t.up, mut t.rx)
+            moved = true
+        } else {
+            match t.line.read(mut t.up) {
+                .Moved => moved = true
+                .Blocked => {}
+                _ => ended = true
+            }
+        }
+    }
+    if t.down.is_empty() && !ended {
+        if !t.back.is_empty() {
+            std.mem.swap(mut t.down, mut t.back)
+            moved = true
+        } else {
+            match read_program(mut t, true) {
+                .Moved => moved = true
+                .Blocked => {}
+                _ => ended = true
+            }
+        }
+    }
+    if ended {
+        end_program(mut t)
+        t.line.finish()
+        t.phase = .Leaving
+        return .Again
+    }
+    if moved { .Again } else { .Stays }
+}
+
+/// What happens when the time for something is over.
+priv fn visit_late(mut v: Visit) -> Step needs { std.sys.Net } {
+    match move std.mem.replace(mut v.stage, .Away) {
+        .In { talk } => {
+            let result: Step = match v.limit {
+                .Idle => {
+                    talk.line.finish()
+                    talk.phase = .Leaving
+                    Step.Again
+                }
+                .Connect => answer_self(mut talk, "504 Gateway Timeout", "The program behind this server doesn't answer. Is it running?")
+                _ => Step.Over
+            }
+            v.program_look = std.sys.Interest.empty()
+            put_stage(mut v, .In { talk: move talk })
+            result
+        }
+        other => {
+            put_stage(mut v, move other)
+            .Over
+        }
+    }
+}

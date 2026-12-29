@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 anartz
+/// Requests and answers on their way through: what has to be left out, what has to be added, and
+/// where they end. Lines go on as the bytes that they are, as not everybody writes them in UTF-8. Both are read strictly, so that this program and the one behind it can't be
+/// brought to see different requests in the same bytes.
+namespace mitrals
+
+/// How long the head of a request or an answer may be.
+priv const HEAD_MAX: u64 = 65_536
+
+/// What matters of a request once its head has gone on.
+priv struct Ask {
+    minor: u8
+    /// Whether only the head of the answer is wanted.
+    head_only: bool
+    /// Whether the client would like to speak something else from here on, such as WebSocket.
+    upgrade: bool
+    /// Whether the connection ends after the answer.
+    closes: bool
+}
+
+priv enum Heard {
+    More
+    Bad { status: str }
+    Whole { head: std.bytes.Bytes, ask: Ask, body: Body, used: u64 }
+}
+
+@derive(Copy, Eq)
+priv enum Frame { Over, Sized, Chunked, Open }
+
+/// The body of a request or an answer, and how much of it is still to come.
+priv struct Body {
+    frame: Frame
+    left: u64 = 0
+    chunks: http.ChunkedDecoder = http.ChunkedDecoder.new()
+}
+
+priv fn no_body() -> Body { Body { frame: .Over } }
+
+/// Takes what `from` has of the body and puts it into `out`, without anything around it.
+priv fn take_body(mut b: Body, mut from: std.bytes.Bytes, mut out: std.bytes.Bytes) fails { http.BadReply } {
+    match b.frame {
+        .Over => {}
+        .Sized => {
+            let n = std.num.min<u64>(b.left, from.len())
+            out.push_bytes(from.view_range(0, n))
+            from.consume(n)
+            b.left -= n
+            if b.left == 0 { b.frame = .Over }
+        }
+        .Chunked => {
+            let n = b.chunks.feed(from.view_of(), mut out)?
+            from.consume(n)
+            if b.chunks.is_done() { b.frame = .Over }
+        }
+        .Open => {
+            out.push_bytes(from.view_of())
+            from.clear()
+        }
+    }
+}
+
+/// Adds a piece of a body to `tx`, and the end of it if this was all.
+priv fn put_piece(piece: [u8], chunked: bool, last: bool, mut tx: std.bytes.Bytes) {
+    if !chunked { return tx.push_bytes(piece) }
+    if piece.len > 0 {
+        push_hex(mut tx, piece.len)
+        tx.push_str("\r\n")
+        tx.push_bytes(piece)
+        tx.push_str("\r\n")
+    }
+    if last { tx.push_str("0\r\n\r\n") }
+}
+
+priv fn push_hex(mut tx: std.bytes.Bytes, n: u64) {
+    let shift: u64 = 60
+    while shift > 0 && n >> shift == 0 { shift -= 4 }
+    while true {
+        let digit = (n >> shift & 15).to_u8()
+        tx.push_byte(if digit < 10 { '0' + digit } else { 'a' + (digit - 10) })
+        if shift == 0 { return }
+        shift -= 4
+    }
+}
+
+priv const KNOWN_VERBS: [str; 10] = ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "CONNECT", "TRACE", "QUERY"]
+
+/// What only concerns the two ends of one connection, and what only this program may say.
+priv const LEFT_OUT: [str; 16] = [
+    "host", "connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer"
+    "transfer-encoding", "content-length", "upgrade", "http2-settings", "forwarded", "x-real-ip", "x-client-ip", "x-forwarded"
+]
+
+/// Reads the head of a request from the start of `rx`, and writes the one for the program behind.
+priv fn hear_request(rx: [u8], address: str) -> Heard {
+    let cut = std.bytes.find_byte(rx, 0, rx.len, ' ')
+    for i in 0..cut {
+        if i > 24 || !(std.text.is_ascii_alnum(rx[i]) || rx[i] == '-' || rx[i] == '_') { return .Bad { status: "400 Bad Request" } }
+    }
+    if cut == rx.len { return .More }
+    if cut == 0 { return .Bad { status: "400 Bad Request" } }
+    let verb = std.text.from_utf8_lossy(rx[0..cut])
+    for known in KNOWN_VERBS { if verb == known { return hear_known(rx, verb, 0, address) } }
+    // The library for HTTP doesn't know the verbs of WebDAV and others. How their requests are
+    // built is the same, so it sees one that it knows.
+    let other = std.bytes.Bytes.with_capacity(rx.len + 8)
+    other.push_str("POST")
+    other.push_bytes(rx[cut..])
+    hear_known(other.view_of(), verb, cut.to_i64() - 4, address)
+}
+
+/// The same for a head that begins with a known verb. It was `shift` bytes longer in truth.
+priv fn hear_known(rx: [u8], verb: str, shift: i64, address: str) -> Heard {
+    if verb == "CONNECT" || verb == "TRACE" { return .Bad { status: "405 Method Not Allowed" } }
+    let seen: u64 = 0
+    match http.next_head(rx, mut seen, http.ConnLimits { max_head: HEAD_MAX, max_headers: 200, max_body: std.u64.MAX }) {
+        .More => if rx.len > HEAD_MAX { .Bad { status: "431 Request Header Fields Too Large" } } else { .More }
+        .Refused { status, .. } => .Bad { status: refused_status(status) }
+        .Whole { head: h, end } => {
+            if h.minor == 0 && h.chunked { return .Bad { status: "400 Bad Request" } }
+            let host = header_text(rx, h, "host")
+            let length = header_text(rx, h, "content-length")
+            let wish = std.text.ascii_lower_str(header_text(rx, h, "upgrade"))
+            // HTTP/2 without encryption makes no sense here.
+            let upgrade = h.upgrade && !wish.is_empty() && !wish.contains("h2c")
+            let out = std.bytes.Bytes.with_capacity(end + 256)
+            // Versions to come look like 1.1, as this program speaks nothing newer.
+            out.push_str("$verb ${path_text(rx, h)} HTTP/1.${if h.minor == 0 { "0" } else { "1" }}\r\n")
+            if !host.is_empty() { out.push_str("Host: $host\r\n") }
+            copy_lines(bytes_at(rx, h.headers), true, mut out)
+            if h.chunked { out.push_str("Transfer-Encoding: chunked\r\n") } else if !length.is_empty() { out.push_str("Content-Length: ${h.content_length}\r\n") }
+            out.push_str("X-Forwarded-For: $address\r\nX-Forwarded-Proto: https\r\n")
+            if !host.is_empty() { out.push_str("X-Forwarded-Host: $host\r\n") }
+            if upgrade { out.push_str("Connection: upgrade\r\nUpgrade: ${header_text(rx, h, "upgrade")}\r\n\r\n") } else { out.push_str("Connection: close\r\n\r\n") }
+            let body = if h.chunked { Body { frame: .Chunked } } else if h.content_length > 0 { Body { frame: .Sized, left: h.content_length } } else { no_body() }
+            let ask = Ask { minor: h.minor, head_only: verb == "HEAD", upgrade, closes: !h.keep_alive || h.minor == 0 }
+            .Whole { head: out, ask, body, used: (end.to_i64() + shift).to_u64() }
+        }
+    }
+}
+
+priv fn refused_status(status: u16) -> str {
+    match status {
+        413 => "413 Content Too Large"
+        414 => "414 URI Too Long"
+        431 => "431 Request Header Fields Too Large"
+        501 => "501 Not Implemented"
+        505 => "505 HTTP Version Not Supported"
+        _ => "400 Bad Request"
+    }
+}
+
+priv fn bytes_at(rx: [u8], s: std.bytes.Span) -> [u8] from { rx } {
+    let from = s.off.to_u64()
+    rx[from..from + s.len.to_u64()]
+}
+
+priv fn text_at(rx: [u8], s: std.bytes.Span) -> str { std.text.from_utf8_lossy(bytes_at(rx, s)) }
+
+priv fn header_text(rx: [u8], h: http.RequestHead, name: str) -> str {
+    let s = http.header(rx, h, name) catch { _ => return "" }
+    text_at(rx, s)
+}
+
+/// Where the request wants to go, without the server if it was named there too.
+priv fn path_text(rx: [u8], h: http.RequestHead) -> str {
+    if h.authority.len == 0 { return text_at(rx, h.target) }
+    let from = h.authority.off.to_u64() + h.authority.len.to_u64()
+    let rest = std.text.from_utf8_lossy(rx[from..h.target.off.to_u64() + h.target.len.to_u64()])
+    if rest.starts_with("/") { rest } else { "/$rest" }
+}
+
+/// Copies those lines of a head that are for the other end.
+priv fn copy_lines(lines: [u8], request: bool, mut out: std.bytes.Bytes) {
+    let named = named_lines(lines)
+    let next: u64 = 0
+    while next < lines.len {
+        let line = line_at(lines, mut next)
+        let cut = std.bytes.find_byte(line, 0, line.len, ':')
+        if cut == line.len { continue }
+        // Some programs take `_` for `-`, so that somebody could get past this.
+        let name = name_in(line, cut).replace("_", "-")
+        if name.starts_with("x-forwarded-") && request || named.contains(name) { continue }
+        let left_out = false
+        for i in 0..(if request { LEFT_OUT.len } else { 11 }) { if LEFT_OUT[i] == name { left_out = true } }
+        if left_out && (request || name != "host") { continue }
+        out.push_bytes(line)
+        out.push_str("\r\n")
+    }
+}
+
+/// The line that begins at `next`, without its end. After that, `next` is where the one after it
+/// begins.
+priv fn line_at(lines: [u8], mut next: u64) -> [u8] from { lines } {
+    let from = next
+    let end = std.bytes.find_byte(lines, from, lines.len, '\n')
+    next = std.num.min<u64>(end + 1, lines.len)
+    std.bytes.trim_ascii_end(lines[from..end])
+}
+
+/// The names in the lines `Connection`, which are only for this end.
+priv fn named_lines(lines: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let next: u64 = 0
+    while next < lines.len {
+        let line = line_at(lines, mut next)
+        let cut = std.bytes.find_byte(line, 0, line.len, ':')
+        if cut == line.len || name_in(line, cut) != "connection" { continue }
+        let words = std.text.from_utf8_lossy(line[cut + 1..])
+        for word in words.split(",") { out.push(std.text.ascii_lower_str(word.trim())) }
+    }
+    out
+}
+
+priv enum Told {
+    More
+    Bad
+    /// An answer before the real one, such as `100 Continue`.
+    Early { head: std.bytes.Bytes, used: u64 }
+    /// From here on it is something else than HTTP.
+    Changed { head: std.bytes.Bytes, used: u64 }
+    /// `chunked` tells how the body goes on to the client.
+    Whole { head: std.bytes.Bytes, body: Body, chunked: bool, closes: bool, used: u64 }
+}
+
+/// Reads the head of an answer from the start of `rx`, and writes the one for the client.
+priv fn hear_answer(rx: [u8], ask: Ask) -> Told {
+    let end = std.bytes.find(rx, 0, rx.len, "\r\n\r\n")
+    if end == rx.len { return if rx.len > HEAD_MAX { .Bad } else { .More } }
+    let h = http.parse_reply_head_span(rx, ask.head_only) catch { _ => return .Bad }
+    let first = std.bytes.find(rx, 0, end + 2, "\r\n")
+    if first < 9 { return .Bad }
+    let out = std.bytes.Bytes.with_capacity(end + 128)
+    // The version is this program's own.
+    out.push_str("HTTP/1.1 ")
+    out.push_bytes(rx[9..first])
+    out.push_str("\r\n")
+    let lines = rx[first + 2..end + 2]
+    copy_lines(lines, false, mut out)
+    if h.status == 101 {
+        if !ask.upgrade { return .Bad }
+        out.push_str("Connection: upgrade\r\nUpgrade: ${line_value(lines, "upgrade")}\r\n\r\n")
+        return .Changed { head: out, used: end + 4 }
+    }
+    if h.status < 200 {
+        out.push_str("\r\n")
+        // Clients of HTTP/1.0 don't know that.
+        return .Early { head: if ask.minor == 0 { std.bytes.Bytes.new() } else { out }, used: end + 4 }
+    }
+    let closes = ask.closes
+    let chunked = false
+    let body = match h.framing {
+        .Empty => no_body()
+        .Sized { len } => Body { frame: if len == 0 { .Over } else { .Sized }, left: len }
+        .Chunked => {
+            chunked = ask.minor > 0
+            Body { frame: .Chunked }
+        }
+        .UntilClose => {
+            chunked = ask.minor > 0
+            Body { frame: .Open }
+        }
+    }
+    let length = line_value(lines, "content-length")
+    if chunked { out.push_str("Transfer-Encoding: chunked\r\n") }
+    else if !length.is_empty() && (h.framing is .Empty || h.framing is .Sized { .. }) { out.push_str("Content-Length: $length\r\n") }
+    else if !(h.framing is .Empty) { closes = true }
+    if closes { out.push_str("Connection: close\r\n") }
+    out.push_str("\r\n")
+    .Whole { head: out, body, chunked, closes, used: h.body_start }
+}
+
+/// The name before the colon.
+priv fn name_in(line: [u8], cut: u64) -> str {
+    let name = std.text.from_utf8_lossy(line[..cut])
+    std.text.ascii_lower_str(name.trim())
+}
+
+/// What the first line called `name` says.
+priv fn line_value(lines: [u8], name: str) -> str {
+    let next: u64 = 0
+    while next < lines.len {
+        let line = line_at(lines, mut next)
+        let cut = std.bytes.find_byte(line, 0, line.len, ':')
+        if cut < line.len && name_in(line, cut) == name { return std.text.from_utf8_lossy(std.bytes.trim_ascii(line[cut + 1..])) }
+    }
+    ""
+}
+
+/// An answer by this program itself.
+priv fn own_answer(status: str, text: str) -> str {
+    "HTTP/1.1 $status\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${text.len() + 1}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n$text\n"
+}

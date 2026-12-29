@@ -1,69 +1,113 @@
 # To whoever goes on with this
 
-You get a small, working base and the job of making it a product: **HTTPS for Blood, good enough to
-put a home server on the internet, with a repository of its own.** Read this file first, then
-`VENACAVA.md`, which says what the first user of the library (a cloud server called Vena Cava)
-relies on. `lib/` is less than 400 lines; read it all.
+**HTTPS for Blood, good enough to put a home server on the internet, with a repository of its own.**
+Read `README.md` first, then this file, then `VENACAVA.md`, which says what the first user of the
+library (a cloud server called Vena Cava) relies on.
 
-## What works now
+## Where things are
+
+| | |
+|---|---|
+| `lib/src/door.blood` | what a program sees: settings, status, opening, renewing, `greet` |
+| `lib/src/arrival.blood` | a connection on its way in. The first bytes decide: TLS 1.3, TLS 1.2, a check by an authority, or plain HTTP |
+| `lib/src/line.blood` | an open connection of any kind, for programs that serve everybody in one loop |
+| `lib/src/hello.blood`, `older.blood` | reading a client's first message, and the server for TLS 1.2 |
+| `lib/src/bridge.blood` | how `greet` gives back an `http.Socket` for TLS 1.2: `http` only takes a session of 1.3, so there is one inside of the program, and `keep` carries the bytes |
+| `lib/src/automatic.blood` | the client for ACME (RFC 8555), with `tls-alpn-01` and `http-01` |
+| `lib/src/authority.blood`, `certificate.blood` | an authority of one's own, and writing certificates and requests |
+| `program/src/head.blood` | the heads and bodies of HTTP/1.1, and what is refused |
+| `program/src/visit.blood` | one client, and for each of its requests one connection to the server behind |
+| `program/src/gate.blood` | the one loop that serves all visits |
+
+## What works
 
 | | State |
 |---|---|
-| `Door` with an authority of its own (`Source.Local`) | works, tested |
-| `Door` with certificates from files (`Source.Files`) | works; tried by hand with an RSA certificate and curl, no test yet |
-| No encryption, same code path (`Source.Plain`) | works, used by Vena Cava |
-| Renewing while connections are open (`Door.renew`, `Door.keep`) | `renew` tested, `keep` (the hourly loop) not |
-| `Source.Automatic` (ACME) | only its place in the interface: it refuses |
-| Program in front of other servers | missing |
+| `Source.Local`, `Source.Files`, `Source.Plain` | work, tested; files with P-256, P-384 and RSA keys, and with a chain |
+| `Source.Automatic` | works with Pebble: both kinds of checks, renewal, restart in the middle, refusals. **Never tried with Let's Encrypt** |
+| One certificate for all names | works |
+| TLS 1.2 | works: ECDHE with AES-GCM or ChaCha20, X25519 or P-256, extended master secret, protection against downgrades. No session resumption |
+| Plain HTTP at the port for HTTPS, and port 80 | work |
+| The program | works; see `README.md` for what is checked and what isn't |
 
-Checked on Linux x86-64 with Blood 0.0.23: `blood check`, 3 tests, and `tools/try.sh`, where curl,
-OpenSSL (all three TLS 1.3 ciphers) and Python get in, while a wrong name, a client without the
-authority and TLS 1.2 are refused. Chromium opened Vena Cava's page through it, told to accept the
-unknown authority. Not checked: other browsers, a device with the authority installed, ARM, speed,
-many connections at once.
+Choices that aren't obvious:
 
-## What to do, in this order
+- Plain HTTP is answered with `301` for `GET` and `HEAD`, as old browsers don't know `308`, and with
+  `308` for all else, which keeps the verb and the body.
+- With a key of RSA, TLS 1.2 is only for clients that know RSA-PSS (about 2017). The automatic
+  certificates have P-256 keys, where this doesn't matter.
+- Until the first certificate from a public authority is there, a temporary one is served that
+  browsers don't trust (`Status.temporary`).
+- An authority is asked at most once in an hour. After a failure the pause doubles, up to a day, with
+  some randomness, and it is kept over a restart.
+- The program opens a new connection to the server behind for each request. That is on the same
+  computer in most cases, and it saves much that can go wrong.
 
-1. **Automatic certificates** (`Source.Automatic`), RFC 8555.
-   - `directory: ""` means Let's Encrypt; let another address be given, for its staging server and
-     for tests. `contact` is the owner's e-mail address: send it to the authority and to nobody else.
-   - Account key and signatures: ES256 with `tls.ecdsa_p256_sign`. It answers DER, while JWS wants
-     the two numbers as 64 bytes (`r || s`), so convert.
-   - The certificate request (PKCS#10) has to be written by you: `tls` 0.0.23 has no function for
-     it. `tls.DerReader` reads DER; for writing look at `pkg/tls/x509/write.blood` in Blood's
-     source, whose helpers are private.
-   - Prove control of the name with **`tls-alpn-01`** (RFC 8737) first, as it only needs port 443.
-     Add **`http-01`** (needs port 80) second. For `tls-alpn-01` the door must see the client's
-     ALPN offer `acme-tls/1` *before* it picks the certificate, and `tls.TlsServer` picks by name
-     only. So read the first record yourself and choose which `TlsServer` answers. Then feed the
-     bytes on: `tls.io.Wire.queue_read`, `TlsServer.handshake`, `ServerHandshake.step`,
-     `tls.io.Stream.from_session`, `http.Socket.from_tls`. `greet` answers `.None` for such a visit.
-   - Keep the account, the key and the chain in `Settings.dir`, durably, and use them after a
-     restart. Never ask for a new certificate when a good one is on the disk: authorities limit
-     how many they give.
-   - `Door.open` must not wait for the authority for minutes. Decide what is served until the
-     first certificate is there (suggestion: one of the own authority), and put it in `Status`.
-   - Renew by the dates inside the certificate, never after a fixed number of days: Let's Encrypt
-     is making its certificates shorter-lived. After a failure wait longer each time, with some
-     randomness, and never more often than hourly.
-2. **Several names in one certificate.** `tls.cert_leaf_p256` writes only one name each. Browsers
-   that open `https://192.168.1.20` send no name, so with several addresses only the first one's
-   certificate is found. One certificate for all names solves it.
-3. **Plain HTTP on the HTTPS port.** Somebody types `http://host:8400`. The first byte then isn't
-   `0x16`; answer `308` to the same address with `https://` instead of cutting the line.
-4. **Port 80**: a function that answers `http-01` and sends everybody else to HTTPS.
-5. **The program**: `mitrals --name cloud.example.org --to 127.0.0.1:3000`. Stream bodies both ways,
-   pass WebSocket upgrades, set `X-Forwarded-Proto/-Host/-For` and *drop* the ones the client sent.
-6. Browsers, ARM (`--target aarch64-unknown-linux-gnu`), many connections, speed, a run of days.
-7. README in English first and Spanish second, examples, then a first release with a tag, so that
-   others can write `blood pkg add github:anartz/MitralS@v0.1.0 --path lib`.
+## Limits, calculated and then measured
+
+| | In the code | Measured |
+|---|---|---|
+| A client says nothing, or its first message byte by byte | 15 s | 15.0 s |
+| Half a head, or a head byte by byte | 30 s | 30.0 s |
+| Nothing between two requests | 120 s | 120.1 s |
+| A body that stops | 600 s | 600.1 s |
+| The server behind drops everything | 10 s, then `504` | 10.0 s |
+| A client vanishes in the middle of a download | 600 s | 599.3 s |
+| The network of an idle client is cut (TCP keep-alive: 120 + 6 × 30) | 300 s | 305.6 s |
+| Visits with 256, 1,024 and 20,000 files | 104, 488 and 9,976 | never more, and all new ones served |
+| Attempts to renew in the last third of a certificate, all of them failing | 1, 2, 4, 8, 16, 24, 24… hours apart, and up to a quarter more | simulated: 30 to 32 in 30 days, 6 in 53 hours |
+
+Times and clocks, simulated with a clock that a small library moves ahead under the program, and with
+Vena Cava in the same way:
+
+| | In the code | Measured |
+|---|---|---|
+| A certificate for home | 90 days, renewed after 60 | new ones at day 60, 120, 180… up to 400 |
+| An authority for home | 3,650 days, new dates in the last 365, with the same name and key | a device from the first day works until day 3,650, one with the new `authority.pem` goes on |
+| The clock is behind by months, and put right 3 s and 20 s after the start | the next look is at 4 s and at 32 s | good again after 1.3 s and 12.3 s |
+| The clock is ahead, and put right 3 s after the start | the same | 1.3 s |
+| The clock says 1970 | no certificate is made, and it says why | starts well once the clock is right |
+
+A first message in many small records is read anew each time some of it comes. With 60,000 records
+each further one cost 621 µs, more than a whole handshake (about 340 µs). `HELLO_RECORDS` ends that:
+it is 22 µs now. Greetings cut into 1,511 records still get in with TLS 1.3, and into 178 with 1.2.
+
+The session inside of the program (`bridge.blood`) has a certificate that lasts 90 days too, but both
+ends take the time when it was made for the present. With the real time, clients with TLS 1.2 were shut
+out after 90 days.
+
+When it is full, `turn_to_go` in `visit.blood` decides who leaves. With 256 files and about 20,000
+silent connections a second, 332 to 361 of 480 ordinary visitors still got their page; with 1,024
+files, all but one of 490. An order that took visitors who weren't served yet for idle ones was
+worse (209 to 295), so measure when you change it.
+
+Under load for 12 minutes, with 36,714 ordinary visits, 5,771 rude ones and 397 tunnels, nothing went
+wrong, and memory went from 5.8 to 5.9 MB. In 5 minutes more, a certificate was renewed in the middle of
+15,345 visits, and none noticed. 8,749 greetings and requests with random faults didn't stop it either.
+
+Chromium 159 ignores `--ssl-version-max=tls1.2`. To try TLS 1.2 with it, build a copy without the line
+with `speaks_newer` in `listen` (`arrival.blood`), and with `false` for `newer` in `begin_paper`.
+
+If a client in Python reads and writes one TLS connection from two threads, Python itself fails now and
+then (9 of 600 tunnels, 0 of 600 with one thread). Don't take that for a fault of the server.
+
+## What to do next
+
+1. **One visit to Let's Encrypt's staging server** with a real name
+   (`--authority https://acme-staging-v02.api.letsencrypt.org/directory`), and only then the real one.
+2. Firefox, Safari, an old Android; a real computer with ARM; IPv6; some days without a pause.
+3. A first release with a tag, so that others can write
+   `blood pkg add github:anartz/MitralS@v0.1.0 --path lib`. Ask the owner before it.
+4. Somebody else has to look at the encryption: `older.blood`, `hello.blood` and `certificate.blood`.
+5. If there is a need: HTTP/2, several servers behind it by name.
 
 ## Tests that need no internet
 
 [Pebble](https://github.com/letsencrypt/pebble) is a small ACME server made for testing by Let's
 Encrypt. It runs locally and does real `tls-alpn-01` and `http-01` checks. It refuses some valid
 requests on purpose, so that clients learn to try again. Give it its own root through a test-only
-trust store (`tls.TrustStore.from_pem`). Don't test against Let's Encrypt's real server.
+trust store: `Settings.roots`, or `--roots` for the program. `tools/public.sh` does all that. Don't
+test against Let's Encrypt's real server.
 
 ## Blood 0.0.23
 
@@ -87,6 +131,13 @@ What cost time here:
 - Waiting on a channel, a semaphore or `accept` inside a `scope` wakes up several times a second.
   160 waiting tasks cost 778 wake-ups a second in Vena Cava; one task per live connection costs 3.
 - `catch` arms name the type (`tls.CertWriteError.BadHost`), not just `.BadHost`.
+- The poller refuses to look for nothing. `MitralS.watch` takes the connection out instead.
+- `connect_finish` says that all is well before the poller has said anything. Ask it only after that.
+- `std.sys.Waker`: a poller has one, with one token.
+- A `linear` field can't be overwritten: `std.mem.replace`, and use up the old one.
+- Waiting in the poller inside of a `scope` wakes up more than once in a second. The program only has
+  a `scope` while it gets certificates.
+- Memory of a crowd stays with the program until `std.mem.trim_heap()`.
 - A package in `deps` can't also have a `Grant`.
 - A tail expression in front of `catch` must be on the same line as the `catch`.
 
@@ -107,5 +158,6 @@ What cost time here:
 - Keep keys readable for their owner only, and never write one to a log.
 - The name is MitralS, chosen by the owner and spelled exactly like that, in code too: the package and
   the namespace of the library are `MitralS`. A program can't be called so inside: `blood build` 0.0.23
-  refuses a `main` whose namespace begins with a capital, though `blood check` takes it. So the demo is
-  `mitrals_demo`, and the program will be `mitrals`. The repository is `github.com/anartz/MitralS`.
+  refuses a `main` whose namespace begins with a capital, though `blood check` takes it. So the program
+  is `mitrals`, and the demo `mitrals_demo`. The repository is `github.com/anartz/MitralS`.
+- Ask the owner before the first release.

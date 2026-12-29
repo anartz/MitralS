@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 anartz
+/// MitralS stands in front of any web server on this computer and gives it HTTPS. One thread
+/// serves all visits. There is a second one only while new certificates are being fetched.
+namespace mitrals
+
+priv const VERSION: str = "0.1.0"
+
+priv fn help() -> str {
+    """
+    MitralS: HTTPS for any web server on this computer.
+
+      MitralS --name cloud.example.org --to 127.0.0.1:3000
+
+    The certificates come from Let's Encrypt and are renewed in time. For that, the name has to
+    lead to this computer, and port 443 or port 80 has to be reachable from the internet.
+
+      --name NAMES     the names of this server, with commas between them. All are needed that
+                       people write into their browsers
+      --to ADDRESS     where the web server is, such as 127.0.0.1:3000 or localhost:3000
+      --email ADDRESS  your address for the authority, if it shall be able to write to you
+      --dir FOLDER     where keys and certificates are kept (default: ~/.local/share/MitralS)
+      --port N         the port for HTTPS (default: 443)
+      --http N         the port for HTTP, which sends everybody to HTTPS (default: 80 if the
+                       port for HTTPS is 443, else none), or “none”
+      --listen ADDRESS listen on this address only
+      --home           use an authority of its own, for names and addresses at home. Its
+                       certificate has to be installed once on every device
+      --cert FILE --key FILE   use this certificate. It is read again when the files change
+      --authority URL  ask another public authority than Let's Encrypt (its ACME directory)
+      --roots FILE     the certificates by which to recognize that authority
+      --only-tls13     refuse clients that only know TLS 1.2
+      --help, --version
+
+    With the first two options you agree to the terms of Let's Encrypt: https://letsencrypt.org/repository
+
+    Blood, the language of this program, has a library for TLS that its authors call unaudited
+    and not for production. The part for TLS 1.2 is new and unaudited too.
+
+    """
+}
+
+priv struct Options {
+    names: Vec<str>
+    to: str
+    email: str
+    dir: str
+    port: u16
+    /// 0 stands for none.
+    http: u16
+    listen: str
+    home: bool
+    cert: str
+    key: str
+    authority: str
+    roots: str
+    older: bool
+}
+
+/// Something is wrong with how the program was called, or with what it needs.
+priv struct Wrong { text: str }
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+priv fn read_port(word: str, value: str) -> u16 fails { Wrong } {
+    let n = std.num.parse_u64(value) ?? 0
+    if n == 0 || n > 65_535 { fail Wrong { text: "$word needs a number from 1 to 65535" } }
+    n.to_u16()
+}
+
+/// Nothing comes back if only a text was wanted.
+priv fn read_options() -> Option<Options> needs { std.sys.Env, std.sys.Stdio } fails { Wrong } {
+    let o = Options { names: [], to: "", email: "", dir: "", port: 443, http: 0, listen: "", home: false, cert: "", key: "", authority: "", roots: "", older: true }
+    let http = ""
+    let i: u64 = 0
+    while std.sys.Env.arg(i) is .Some(word) {
+        i += 1
+        match word {
+            "--home" => o.home = true
+            "--only-tls13" => o.older = false
+            "--help" | "-h" => {
+                std.sys.Stdio.write_out(help()) ?? ()
+                return .None
+            }
+            "--version" => {
+                std.sys.Stdio.write_out("MitralS $VERSION\n") ?? ()
+                return .None
+            }
+            "--name" | "--to" | "--email" | "--dir" | "--port" | "--http" | "--listen" | "--cert" | "--key" | "--authority" | "--roots" => {
+                let value = std.sys.Env.arg(i) ?? ""
+                if value.is_empty() || value.starts_with("--") { fail Wrong { text: "$word needs something behind it. Try --help" } }
+                i += 1
+                match word {
+                    "--name" => for name in value.split(",") { if !name.trim().is_empty() { o.names.push(name.trim().clone()) } }
+                    "--to" => o.to = value
+                    "--email" => o.email = value
+                    "--dir" => o.dir = value
+                    "--port" => o.port = read_port(word, value)?
+                    "--http" => http = value
+                    "--listen" => o.listen = value
+                    "--cert" => o.cert = value
+                    "--key" => o.key = value
+                    "--authority" => o.authority = value
+                    _ => o.roots = value
+                }
+            }
+            _ => fail Wrong { text: "I don't know “$word”. Try --help" }
+        }
+    }
+    if o.names.is_empty() { fail Wrong { text: "say with --name what this server is called. Try --help" } }
+    if o.to.is_empty() { fail Wrong { text: "say with --to where the web server is. Try --help" } }
+    if o.cert.is_empty() != o.key.is_empty() { fail Wrong { text: "--cert and --key go together" } }
+    if o.home && !o.cert.is_empty() { fail Wrong { text: "--home and --cert exclude each other" } }
+    o.http = match http {
+        "" => if o.port == 443 { 80 } else { 0 }
+        "none" => 0
+        _ => read_port("--http", http)?
+    }
+    if o.http == o.port { fail Wrong { text: "HTTP and HTTPS need different ports" } }
+    if o.dir.is_empty() {
+        // The first one is what systemd gives with `StateDirectory`.
+        let given = std.sys.Env.var("STATE_DIRECTORY") ?? ""
+        let home = std.sys.Env.var("HOME") ?? ""
+        o.dir = if !given.is_empty() { given } else if !home.is_empty() { "$home/.local/share/MitralS" } else { fail Wrong { text: "say with --dir where to keep the certificates" } }
+    }
+    .Some(o)
+}
+
+/// The addresses of the program behind. A name can have several, and they are tried in turn.
+priv fn find_places(to: str) -> Vec<std.sys.SocketAddr> needs { std.sys.Dns } fails { Wrong } {
+    let text = to.strip_prefix("http://") ?? to.clone()
+    if text.ends_with("/") { text = text[..text.len() - 1].clone() }
+    if text.starts_with("https://") || text.contains("/") { fail Wrong { text: "--to needs an address with a port, such as 127.0.0.1:3000. The way there is HTTP, without a path" } }
+    if (try std.sys.SocketAddr.parse(text)) is .Ok(a) { return [a] }
+    let cut = text.rfind(":") ?? text.len()
+    let port = if cut < text.len() { read_port("--to", text[cut + 1..])? } else { 80 }
+    let name = text[..cut].clone()
+    let found = std.sys.Dns.resolve(name) catch { _ => fail Wrong { text: "can't find “$name”, which --to names" } }
+    std.sys.SocketAddr.from_dns(found, port) catch { _ => fail Wrong { text: "can't use the address of “$name”" } }
+}
+
+priv fn open_port(listen: str, port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let options = std.sys.ListenOptions { backlog: 512 }
+    if !listen.is_empty() {
+        let at = std.sys.SocketAddr.parse_ip(listen, port) catch { _ => fail std.sys.io(.Invalid, "this is no address: $listen") }
+        return std.sys.Net.listen(at, options)?
+    }
+    // This one takes the old addresses too, unless the system has no new ones.
+    std.sys.Net.listen(std.sys.SocketAddr.unspecified_v6(port), options) catch { _ => std.sys.Net.listen(std.sys.SocketAddr.unspecified(port), options)? }
+}
+
+pub fn main() -> u8 needs { std.sys.Host, std.os.Libc } {
+    provide { std.tasks.PoolTasks } {
+        run() catch {
+            Wrong { text } => {
+                say("MitralS: $text")
+                return 1
+            },
+        }
+        0
+    }
+}
+
+priv fn run() needs { std.sys.Host, std.os.Libc, std.tasks.Tasks } fails { Wrong } {
+    let o = read_options()? ?? return
+    let places = find_places(o.to)?
+    let source: MitralS.Source = if o.home { .Local { title: "MitralS at ${o.names[0]}" } }
+        else if !o.cert.is_empty() { .Files { chain: o.cert.clone(), key: o.key.clone() } }
+        else { .Automatic { directory: o.authority.clone(), contact: o.email.clone() } }
+    // Everything above the last folder has to be there.
+    std.sys.Fs.make_dir_all(std.path.parent(o.dir) ?? ".") ?? ()
+    let settings = MitralS.Settings { source, names: o.names.clone(), dir: o.dir.clone(), older: o.older, port_80: o.http > 0, roots: o.roots.clone() }
+    let door = MitralS.Door.open(settings) catch {
+        e => {
+            let more = if e is .NotPublic { .. } { ". For names and addresses at home there is --home" } else { "" }
+            fail Wrong { text: "${e.text()}$more" }
+        }
+    }
+    defer MitralS.Door.close(move door)
+    let secure = open_port(o.listen, o.port) catch { e => fail Wrong { text: "can't open port ${o.port}: $e. Ports below 1024 need the right to do so" } }
+    defer std.sys.Net.close_quiet(move secure)
+    let plain: Option<std.os.Fd> = .None
+    if o.http > 0 {
+        match move (try open_port(o.listen, o.http)) {
+            .Ok(fd) => {
+                let nothing = std.mem.replace(mut plain, .Some(move fd))
+                if move nothing is .Some(old) { std.sys.Net.close_quiet(move old) }
+            }
+            .Err(e) => say("MitralS: goes on without port ${o.http}: $e")
+        }
+    }
+    greeting(o, door)
+    let served = try serve(door, places, secure, plain, o.port)
+    if move plain is .Some(fd) { std.sys.Net.close_quiet(move fd) }
+    served?
+}
+
+priv fn greeting(o: Options, door: MitralS.Door) needs { std.sys.Stdio } {
+    let port = if o.port == 443 { "" } else { ":${o.port}" }
+    for name in o.names { say("https://${if name.contains(":") { "[$name]" } else { name }}$port goes to ${o.to}") }
+    say("The library for TLS that this uses is unaudited. Don't trust it with what must stay secret.")
+    if door.status().authority is .Some(_) { say("Install ${o.dir}/authority.pem once on each device. It says who this server is") }
+}
+
+/// What there is to say about the certificates.
+priv fn news(s: MitralS.Status) -> str {
+    let when = std.time.format_civil(std.time.utc(s.until), "%Y-%m-%d %H:%M UTC")
+    let first = if s.temporary { "There are no certificates that browsers trust yet" } else { "The certificates are good until $when" }
+    if s.problem.is_empty() { first } else { "$first. ${s.problem}" }
+}

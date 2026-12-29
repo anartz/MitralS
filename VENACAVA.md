@@ -11,23 +11,46 @@ new fields **with a default**.
 
 ```blood
 pub enum Source { Plain, Local { title: str }, Files { chain: str, key: str }, Automatic { directory: str, contact: str } }
-pub struct Settings { pub source: Source, pub names: Vec<str>, pub dir: str }
-pub struct Status { pub names: Vec<str>, pub until: std.time.Timestamp, pub authority: Option<str>, pub problem: str }
+pub struct Settings { pub source: Source, pub names: Vec<str>, pub dir: str,
+                      pub older: bool = true, pub port_80: bool = false, pub roots: str = "" }
+pub struct Status { pub names: Vec<str>, pub until: std.time.Timestamp, pub authority: Option<str>, pub problem: str,
+                    pub temporary: bool = false }
 
 pub fn Door.open(settings: Settings) -> Door        needs { Fs, Clock, Random }            fails { Trouble }
 pub fn Door.close(move d: Door)
 pub fn Door.greet(d: Door, move fd: std.os.Fd, deadline: u64) -> Option<http.Socket>
                                                     needs { Net, Poll, Clock, Random }     fails { std.sys.IoError, tls.Error, Trouble }
-pub fn Door.keep(d: Door)                           needs { Fs, Clock, Random }
+pub fn Door.keep(d: Door)                           needs { Fs, Clock, Random, Net, Poll, Dns, TlsRoots, Unix, std.tasks.Tasks }
 pub fn Door.status(d: Door) -> Status
 pub fn Door.is_plain(d: Door) -> bool
 pub fn Door.is_public(d: Door) -> bool
 pub fn Trouble.text(t: Trouble) -> str
 ```
 
-`keep` will need `Net` and more for ACME. That is all right: Vena Cava runs it in a task that has
-everything (`std.sys.Host`). `greet` runs in the tasks of the connections, so don't let its `needs`
-grow beyond `Fs, Net, Poll, Clock, Random`.
+Vena Cava runs `keep` in a task that has everything (`std.sys.Host` and `std.tasks.Tasks`), so it may
+need more some day. `greet` runs in the tasks of the connections, so don't let its `needs` grow beyond
+`Net, Poll, Clock, Random`, and `close` has none.
+
+## What is new for it
+
+No function changed its name, its parameters or its meaning, so the source stays as it is. In the
+folder of Vena Cava, with the folder of this repository in `$new`:
+
+```sh
+git rm -r -q pkg/MitralS && mkdir -p pkg && cp -r "$new/lib" pkg/MitralS
+blood pkg lock && blood check && blood test
+```
+
+The folder `https` with the authority that people have installed on their phones stays as it is.
+
+- `--email` works now: automatic certificates. Tried with Pebble, not yet with Let's Encrypt.
+- `Door.open` refuses to make certificates while the clock says it is before 2026-12-29, as on a small
+  computer without a clock of its own. `Trouble.text` says so. Once the clock is right, it opens.
+- Clients with TLS 1.2 come in, as long as `keep` runs. `Settings.older: false` turns that off.
+- One certificate holds all names, so `https://192.168.1.20` works with any of the addresses.
+- `http://` at the port for HTTPS leads to `https://`.
+- Worth adding there: show `Status.temporary`, as browsers warn until the first certificate has come.
+  And perhaps a port 80, with `Settings.port_80: true` and `Door.turn_away` for each connection.
 
 ## Where it plugs in
 
@@ -65,7 +88,9 @@ truthfully. Its options are `--https NAME,NAME`, `--https home`, `--email`, `--c
   `Status.until` to the administrator, and offers `Status.authority` for download. It is shown to
   everybody, so it is the certificate alone and never the key.
 - `Settings.dir` belongs to the library alone. `authority.pem` and `authority.key` in it must stay
-  usable, as people have installed that authority on their phones.
+  usable, as people have installed that authority on their phones. In the last of its ten years,
+  `authority.pem` gets ten more, with the same name and key: phones with the old one go on until it
+  ends, and `Status.authority` is the new one to install by then.
 - `is_public()` is false for an own authority. Vena Cava sends `Strict-Transport-Security` only if
   it is true, as that header on `localhost` would lock people out of other programs.
 - Lightness, measured in Vena Cava without HTTPS on 0.0.26: 4.5 MB of memory and 3 threads when

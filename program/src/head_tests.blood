@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 anartz
+namespace mitrals
+
+priv fn heard(text: str) -> str {
+    match hear_request(text, "192.0.2.7") {
+        .More => "more"
+        .Bad { status } => status
+        .Whole { head, used, .. } => if used == text.len() { head.into_str_lossy().replace("\r\n", "|") } else { "used $used" }
+    }
+}
+
+priv fn told(text: str, ask: Ask) -> str {
+    match hear_answer(text, ask) {
+        .More => "more"
+        .Bad => "bad"
+        .Early { head, .. } => "early ${head.into_str_lossy().replace("\r\n", "|")}"
+        .Changed { head, .. } => "changed ${head.into_str_lossy().replace("\r\n", "|")}"
+        .Whole { head, .. } => head.into_str_lossy().replace("\r\n", "|")
+    }
+}
+
+priv const LAST: str = "X-Forwarded-For: 192.0.2.7|X-Forwarded-Proto: https|X-Forwarded-Host: a.org|Connection: close||"
+
+test "a request goes on without what others must not say" {
+    assert heard("GET /x?y HTTP/1.1\r\nHost: a.org\r\nAccept: */*\r\nX-Forwarded-For: 1.1.1.1\r\nX_Forwarded_Proto: http\r\nForwarded: for=me\r\nX-Real-IP: 1\r\nKeep-Alive: 5\r\nSecret: 1\r\nConnection: keep-alive, Secret\r\nTE: trailers\r\n\r\n")
+        == "GET /x?y HTTP/1.1|Host: a.org|Accept: */*|$LAST"
+    assert heard("PROPFIND /files HTTP/1.1\r\nHost: a.org\r\nDepth: 1\r\nContent-Length: 0\r\n\r\n") == "PROPFIND /files HTTP/1.1|Host: a.org|Depth: 1|Content-Length: 0|$LAST"
+    assert heard("GET http://a.org?q HTTP/1.1\r\nHost: b.org\r\n\r\n") == "GET /?q HTTP/1.1|Host: a.org|$LAST"
+    assert heard("PUT / HTTP/1.1\r\nHost: a.org\r\nTransfer-Encoding: chunked\r\n\r\n") == "PUT / HTTP/1.1|Host: a.org|Transfer-Encoding: chunked|$LAST"
+}
+
+test "letters of any kind go on as they are" {
+    let raw = std.bytes.Bytes.new()
+    raw.push_str("GET / HTTP/1.2\r\nHost: a.org\r\nX: a")
+    raw.push_byte(0xf1)
+    raw.push_str("o\r\n\r\n")
+    if hear_request(raw.view_of(), "192.0.2.7") is .Whole { head, .. } {
+        assert std.bytes.starts_with(head.view_of(), "GET / HTTP/1.1\r\n") && std.bytes.find_byte(head.view_of(), 0, head.len(), 0xf1) < head.len()
+    } else { assert false }
+    let back = std.bytes.Bytes.new()
+    back.push_str("HTTP/1.1 200 S")
+    back.push_byte(0xed)
+    back.push_str("\r\nContent-Length: 0\r\nX: a")
+    back.push_byte(0xf1)
+    back.push_str("o\r\n\r\n")
+    if hear_answer(back.view_of(), Ask { minor: 1, head_only: false, upgrade: false, closes: false }) is .Whole { head, .. } {
+        assert std.bytes.find_byte(head.view_of(), 0, head.len(), 0xed) == 14 && std.bytes.find_byte(head.view_of(), 0, head.len(), 0xf1) < head.len()
+    } else { assert false }
+}
+
+test "only real changes of the protocol are passed on" {
+    let last = "X-Forwarded-For: 192.0.2.7|X-Forwarded-Proto: https|X-Forwarded-Host: a.org|"
+    assert heard("GET / HTTP/1.1\r\nHost: a.org\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n") == "GET / HTTP/1.1|Host: a.org|${last}Connection: upgrade|Upgrade: websocket||"
+    assert heard("GET / HTTP/1.1\r\nHost: a.org\r\nConnection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: x\r\n\r\n") == "GET / HTTP/1.1|Host: a.org|$LAST"
+}
+
+test "a request that could be read in two ways is refused" {
+    let bad = "400 Bad Request"
+    assert heard("POST / HTTP/1.1\r\nHost: a.org\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n") == bad
+    assert heard("POST / HTTP/1.1\r\nHost: a.org\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\n") == bad
+    assert heard("POST / HTTP/1.0\r\nHost: a.org\r\nTransfer-Encoding: chunked\r\n\r\n") == bad
+    assert heard("GET / HTTP/1.1\r\nHost: a.org\r\nHost: b.org\r\n\r\n") == bad
+    assert heard("GET / HTTP/1.1\r\n\r\n") == bad
+    assert heard("GET / HTTP/1.1\r\nHost: a.org\r\nBad Name: 1\r\n\r\n") == bad
+    assert heard("GET / HTTP/1.1\r\nHost: a.org\r\n folded: 1\r\n\r\n") == bad
+    assert heard("GET / HTTP/1.1\nHost: a.org\n\n") != "more"
+    assert heard("G\u{0}T / HTTP/1.1\r\n") == bad
+    assert heard("CONNECT a.org:443 HTTP/1.1\r\nHost: a.org\r\n\r\n") == "405 Method Not Allowed"
+    assert heard("GET / HTT") == "more" && heard("GE") == "more" && heard("") == "more"
+}
+
+test "an answer goes on in the way the client understands" {
+    let new = Ask { minor: 1, head_only: false, upgrade: false, closes: false }
+    let old = Ask { minor: 0, head_only: false, upgrade: false, closes: true }
+    let only_head = Ask { minor: 1, head_only: true, upgrade: false, closes: false }
+    let change = Ask { minor: 1, head_only: false, upgrade: true, closes: false }
+    assert told("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\nX: 1\r\n\r\nabc", new) == "HTTP/1.1 200 OK|X: 1|Content-Length: 3||"
+    assert told("HTTP/1.0 200 Fine\r\nX: 1\r\n\r\nabc", new) == "HTTP/1.1 200 Fine|X: 1|Transfer-Encoding: chunked||"
+    assert told("HTTP/1.0 200 Fine\r\nX: 1\r\n\r\nabc", old) == "HTTP/1.1 200 Fine|X: 1|Connection: close||"
+    assert told("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", new) == "HTTP/1.1 200 OK|Transfer-Encoding: chunked||"
+    assert told("HTTP/1.1 200 OK\r\nContent-Length: 30\r\n\r\n", only_head) == "HTTP/1.1 200 OK|Content-Length: 30||"
+    assert told("HTTP/1.1 304 Not Modified\r\nETag: x\r\n\r\n", new) == "HTTP/1.1 304 Not Modified|ETag: x||"
+    assert told("HTTP/1.1 100 Continue\r\n\r\n", new) == "early HTTP/1.1 100 Continue||"
+    assert told("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n", change) == "changed HTTP/1.1 101 Switching Protocols|Connection: upgrade|Upgrade: websocket||"
+    assert told("HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\n\r\n", new) == "bad"
+    assert told("nonsense\r\n\r\n", new) == "bad" && told("HTTP/1.1 200", new) == "more"
+}
+
+test "bodies come out whole, however they are cut" {
+    let wire = "5\r\nhello\r\n6;x=y\r\n world\r\n0\r\nIgnored: 1\r\n\r\nrest"
+    for cut in 1..wire.len() {
+        let body = Body { frame: .Chunked }
+        let from = std.bytes.Bytes.new()
+        let out = std.bytes.Bytes.new()
+        from.push_str(wire[..cut])
+        take_body(mut body, mut from, mut out)?
+        from.push_str(wire[cut..])
+        take_body(mut body, mut from, mut out)?
+        assert out.into_str_lossy() == "hello world" && body.frame == .Over && from.into_str_lossy() == "rest"
+    }
+    let tx = std.bytes.Bytes.new()
+    put_piece("0123456789abcdef", true, true, mut tx)
+    assert tx.into_str_lossy() == "10\r\n0123456789abcdef\r\n0\r\n\r\n"
+}
+
+test "clients are called by their address, old or new" {
+    let at = std.os.SockAddrIn { len: 2, family: 0, port: 0, addr: 0x0702_00c0, zero: [0; 120] }
+    assert address_text(at) == "192.0.2.7"
+    at.len = 10
+    at.zero[15] = 1
+    assert address_text(at) == "::1"
+    let inside: [u8; 6] = [0xff, 0xff, 192, 0, 2, 9]
+    for i in 0..6 { at.zero[10 + i] = inside[i] }
+    assert address_text(at) == "192.0.2.9"
+    let new: [u8; 4] = [0x20, 0x01, 0x0d, 0xb8]
+    for i in 0..4 { at.zero[i] = new[i] }
+    for i in 10..16 { at.zero[i] = 0 }
+    at.zero[15] = 5
+    assert address_text(at) == "2001:db8::5"
+}
