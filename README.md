@@ -19,7 +19,7 @@ home, or from files.
 
 ## The program
 
-Needs Linux and Blood 0.0.28.
+Needs Linux and Blood 0.0.28. The library works on Windows too; the program hasn't been tried there.
 
 ```sh
 blood build mitrals.main --opt s -o MitralS
@@ -155,7 +155,7 @@ o de ficheros.
 
 ## El programa
 
-Necesita Linux y Blood 0.0.28.
+Necesita Linux y Blood 0.0.28. La biblioteca funciona también en Windows; el programa no se ha probado ahí.
 
 ```sh
 blood build mitrals.main --opt s -o MitralS

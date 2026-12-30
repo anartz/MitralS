@@ -101,6 +101,21 @@ then (9 of 600 tunnels, 0 of 600 with one thread). Don't take that for a fault o
 4. Somebody else has to look at the encryption: `older.blood`, `hello.blood` and `certificate.blood`.
 5. If there is a need: HTTP/2, several servers behind it by name.
 
+## Windows
+
+The library works there since 30 December 2026. Three things are different, each where `std.os.target()`
+is asked:
+
+- Windows has no pairs of connected sockets, which `bridge.blood` needs for TLS 1.2. `inner_pair` makes one
+  over a port that only this computer reaches and that is open for a moment. The end that connects sends 16
+  random bytes, and the other one checks them, as another program could have come to the port first. This
+  is why `Door.carry` needs `Random`.
+- Files have no modes there, so `authority.blood` doesn't change them. The folder says who may read the key.
+- `door_tests.blood` leaves out the modes for the same reason.
+
+It was tried inside Vena Cava on Windows Server 2022 and 2025: the tests of this library, and visits with TLS
+1.2 and 1.3. `program/` and `demo/` weren't tried there.
+
 ## Tests that need no internet
 
 [Pebble](https://github.com/letsencrypt/pebble) is a small ACME server made for testing by Let's

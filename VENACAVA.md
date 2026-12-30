@@ -1,8 +1,7 @@
 # Staying compatible with Vena Cava
 
 Vena Cava is a cloud server for a home. It already builds with this library and serves its pages over
-it. It keeps a copy of `lib/` as `pkg/MitralS`, with some lines more for Windows, which this repository
-doesn't have. So an update merges the two; see below.
+it. It keeps a copy of `lib/` as `pkg/MitralS`, the same to the letter, so an update replaces it; see below.
 
 ## What it calls
 
@@ -40,13 +39,11 @@ Cava does that since 30 December 2026. To update its copy, in its folder and wit
 repository in `$new`:
 
 ```sh
-cp -r "$new/lib/." pkg/MitralS/
-git diff pkg/MitralS      # put back the lines for Windows, which it shows as removed
+git rm -r -q pkg/MitralS && mkdir -p pkg && cp -r "$new/lib" pkg/MitralS
 blood pkg lock && blood check && blood test
 ```
 
-Those lines are where `std.os.target()` is asked, `inner_pair` in `bridge.blood`, and the `needs` of what
-leads to it. Tried with the newest Vena Cava of that day: its tests pass with this library too.
+Vena Cava also runs on Windows, so keep what the library has for it: see "Windows" in `HANDOFF.md`.
 
 The folder `https` with the authority that people have installed on their phones stays as it is.
 
