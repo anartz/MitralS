@@ -19,7 +19,7 @@ home, or from files.
 
 ## The program
 
-Needs Linux and Blood 0.0.26.
+Needs Linux and Blood 0.0.28.
 
 ```sh
 blood build mitrals.main --opt s -o MitralS
@@ -77,6 +77,10 @@ BLOOD_CPU=generic blood build mitrals.main --opt s --target aarch64-unknown-linu
 ## The library
 
 ```blood
+// Once, in `main`. All connections have to come from the same TLS:
+provide { tls.Unaudited, std.tasks.PoolTasks } { serve() }
+
+// In `serve`, which has `tls.Tls` among its `needs`:
 let settings = MitralS.Settings { source: .Local { title: "My server" }, names: ["localhost"], dir: "keys" }
 let door = MitralS.Door.open(settings)?
 defer MitralS.Door.close(move door)
@@ -97,7 +101,7 @@ one loop, as [`program/src/gate.blood`](program/src/gate.blood) does, uses `Door
 
 ## Measured
 
-On 29 December 2026, on a machine with 4 cores, with nginx behind it and the clients on the same
+On 30 December 2026, on a machine with 4 cores, with nginx behind it and the clients on the same
 machine. Speeds are the middle one of five runs, with the least and the most. `tools/speed.sh` measures
 the same on yours.
 
@@ -106,14 +110,14 @@ the same on yours.
 | Size of the program | 1.7 MB |
 | Memory when nobody is there | 4 MB |
 | Wake-ups when nobody is there | one an hour, after a dozen in the first hour |
-| Small answers | 18,900 a second (18,400 to 19,100) |
-| New visitors, each with a handshake | 2,880 a second (2,830 to 2,920) |
-| One big file, TLS 1.3 | 1,033 MB a second (1,011 to 1,076) |
-| One big file, TLS 1.2 | 776 MB a second (722 to 797) |
-| 5,000 connections that are kept open | 12.2 kB each (12.1 to 12.8) |
-| A visit at its worst, stuck in both directions | 184 kB |
+| Small answers | 18,600 a second (18,200 to 18,800) |
+| New visitors, each with a handshake | 2,920 a second (2,880 to 3,020) |
+| One big file, TLS 1.3 | 994 MB a second (952 to 1,046) |
+| One big file, TLS 1.2 | 775 MB a second (765 to 828) |
+| 5,000 connections that are kept open | 15.1 kB each (15.0 to 15.9) |
+| A visit at its worst, stuck in both directions | 186 kB |
 
-One thread does all this. nginx alone, without encryption, gives 120,000 small answers.
+One thread does all this. nginx alone, without encryption, gives 115,000 small answers.
 
 ## Checked
 
@@ -151,7 +155,7 @@ o de ficheros.
 
 ## El programa
 
-Necesita Linux y Blood 0.0.26.
+Necesita Linux y Blood 0.0.28.
 
 ```sh
 blood build mitrals.main --opt s -o MitralS
@@ -211,11 +215,12 @@ BLOOD_CPU=generic blood build mitrals.main --opt s --target aarch64-unknown-linu
 El ejemplo está [más arriba](#the-library), y [`demo/src/main.blood`](demo/src/main.blood) es un programa
 entero con ella. `Door.open` abre la puerta, `Door.keep` renueva los certificados en una tarea propia y
 deja entrar a los clientes que solo saben TLS 1.2, y `Door.greet` convierte cada conexión en una cifrada.
-Para certificados de Let's Encrypt, la fuente es `.Automatic { directory: "", contact: "" }`.
+Para certificados de Let's Encrypt, la fuente es `.Automatic { directory: "", contact: "" }`. El programa
+elige su TLS una sola vez, en `main`, con `provide { tls.Unaudited, ... }`.
 
 ## Medido
 
-El 29 de diciembre de 2026, en una máquina de 4 núcleos, con nginx detrás y los clientes en la misma
+El 30 de diciembre de 2026, en una máquina de 4 núcleos, con nginx detrás y los clientes en la misma
 máquina. Las velocidades son la del medio de cinco veces, con la menor y la mayor. `tools/speed.sh` mide
 lo mismo en la tuya.
 
@@ -224,14 +229,14 @@ lo mismo en la tuya.
 | Tamaño del programa | 1,7 MB |
 | Memoria cuando no hay nadie | 4 MB |
 | Despertares cuando no hay nadie | uno por hora, tras una docena en la primera |
-| Respuestas pequeñas | 18.900 por segundo (de 18.400 a 19.100) |
-| Visitantes nuevos, cada uno con su saludo TLS | 2.880 por segundo (de 2.830 a 2.920) |
-| Un fichero grande, TLS 1.3 | 1.033 MB por segundo (de 1.011 a 1.076) |
-| Un fichero grande, TLS 1.2 | 776 MB por segundo (de 722 a 797) |
-| 5.000 conexiones que se quedan abiertas | 12,2 kB cada una (de 12,1 a 12,8) |
-| Una visita en el peor caso, atascada en los dos sentidos | 184 kB |
+| Respuestas pequeñas | 18.600 por segundo (de 18.200 a 18.800) |
+| Visitantes nuevos, cada uno con su saludo TLS | 2.920 por segundo (de 2.880 a 3.020) |
+| Un fichero grande, TLS 1.3 | 994 MB por segundo (de 952 a 1.046) |
+| Un fichero grande, TLS 1.2 | 775 MB por segundo (de 765 a 828) |
+| 5.000 conexiones que se quedan abiertas | 15,1 kB cada una (de 15,0 a 15,9) |
+| Una visita en el peor caso, atascada en los dos sentidos | 186 kB |
 
-Todo esto lo hace un solo hilo. nginx solo, sin cifrar, da 120.000 respuestas pequeñas.
+Todo esto lo hace un solo hilo. nginx solo, sin cifrar, da 115.000 respuestas pequeñas.
 
 ## Comprobado
 

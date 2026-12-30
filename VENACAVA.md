@@ -1,8 +1,8 @@
 # Staying compatible with Vena Cava
 
-Vena Cava is a cloud server for a home, in Blood 0.0.26. It already builds with this library and
-serves its pages over it. It keeps a copy of `lib/` as `pkg/MitralS`, so an update is: replace that
-folder, `blood pkg lock`, `blood check && blood test`.
+Vena Cava is a cloud server for a home. It already builds with this library and serves its pages over
+it. It keeps a copy of `lib/` as `pkg/MitralS`, with some lines more for Windows, which this repository
+doesn't have. So an update merges the two; see below.
 
 ## What it calls
 
@@ -16,11 +16,12 @@ pub struct Settings { pub source: Source, pub names: Vec<str>, pub dir: str,
 pub struct Status { pub names: Vec<str>, pub until: std.time.Timestamp, pub authority: Option<str>, pub problem: str,
                     pub temporary: bool = false }
 
-pub fn Door.open(settings: Settings) -> Door        needs { Fs, Clock, Random }            fails { Trouble }
-pub fn Door.close(move d: Door)
+pub fn Door.open(settings: Settings) -> Door        needs { Fs, Clock, Random, tls.Tls }   fails { Trouble }
+pub fn Door.close(move d: Door)                     needs { tls.Tls }
 pub fn Door.greet(d: Door, move fd: std.os.Fd, deadline: u64) -> Option<http.Socket>
-                                                    needs { Net, Poll, Clock, Random }     fails { std.sys.IoError, tls.Error, Trouble }
-pub fn Door.keep(d: Door)                           needs { Fs, Clock, Random, Net, Poll, Dns, TlsRoots, Unix, std.tasks.Tasks }
+                                                    needs { Net, Poll, Clock, Random, tls.Tls }
+                                                    fails { std.sys.IoError, tls.Error, Trouble }
+pub fn Door.keep(d: Door)                           needs { Fs, Clock, Random, Net, Poll, Dns, TlsRoots, Unix, tls.Tls, std.tasks.Tasks }
 pub fn Door.status(d: Door) -> Status
 pub fn Door.is_plain(d: Door) -> bool
 pub fn Door.is_public(d: Door) -> bool
@@ -29,17 +30,23 @@ pub fn Trouble.text(t: Trouble) -> str
 
 Vena Cava runs `keep` in a task that has everything (`std.sys.Host` and `std.tasks.Tasks`), so it may
 need more some day. `greet` runs in the tasks of the connections, so don't let its `needs` grow beyond
-`Net, Poll, Clock, Random`, and `close` has none.
+`Net, Poll, Clock, Random, tls.Tls`, and `close` has only `tls.Tls`.
 
 ## What is new for it
 
-No function changed its name, its parameters or its meaning, so the source stays as it is. In the
-folder of Vena Cava, with the folder of this repository in `$new`:
+No function changed its name, its parameters or its meaning. With Blood 0.0.28 each of those above that
+opens, uses or closes connections needs `tls.Tls`, which `main` provides once, as `tls.Unaudited`. Vena
+Cava does that since 30 December 2026. To update its copy, in its folder and with the folder of this
+repository in `$new`:
 
 ```sh
-git rm -r -q pkg/MitralS && mkdir -p pkg && cp -r "$new/lib" pkg/MitralS
+cp -r "$new/lib/." pkg/MitralS/
+git diff pkg/MitralS      # put back the lines for Windows, which it shows as removed
 blood pkg lock && blood check && blood test
 ```
+
+Those lines are where `std.os.target()` is asked, `inner_pair` in `bridge.blood`, and the `needs` of what
+leads to it. Tried with the newest Vena Cava of that day: its tests pass with this library too.
 
 The folder `https` with the authority that people have installed on their phones stays as it is.
 

@@ -333,7 +333,7 @@ priv fn Door.collect(d: Door, mut o: Office, c: std.json.Cursor, key: [u8; 32]) 
 
 /// Tries to get a certificate, and answers with what is to be used from now on.
 priv fn attempt(d: Door, directory: str, contact: str) -> Batch
-    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots } fails { Trouble } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { Trouble } {
     // Written down first, so that a program that falls over and starts again doesn't ask all the time.
     let past = past_attempts(d, directory)
     let failures = past.failures + 1

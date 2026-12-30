@@ -6,10 +6,10 @@ namespace mitrals_demo
 priv const SECOND: u64 = 1_000_000_000
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { std.tasks.PoolTasks } { serve() }
+    provide { tls.Unaudited, std.tasks.PoolTasks } { serve() }
 }
 
-priv fn serve() -> u8 needs { std.sys.Host, std.tasks.Tasks } {
+priv fn serve() -> u8 needs { std.sys.Host, std.tasks.Tasks, tls.Tls } {
     let port = (std.num.parse_u64(std.sys.Env.arg(0) ?? "") ?? 8443).to_u16()
     let dir = std.sys.Env.arg(1) ?? "MitralS-data"
     let names: Vec<str> = []
@@ -43,7 +43,7 @@ priv fn stop(text: str) -> u8 needs { std.sys.Host } {
     1
 }
 
-priv fn hello(door: MitralS.Door, move fd: std.os.Fd) needs { std.sys.Host } fails { std.sys.IoError, tls.Error, MitralS.Trouble, std.io.TooLong } {
+priv fn hello(door: MitralS.Door, move fd: std.os.Fd) needs { std.sys.Host, tls.Tls } fails { std.sys.IoError, tls.Error, MitralS.Trouble, std.io.TooLong } {
     let deadline = std.sys.Clock.now() + 10 * SECOND
     let s = door.greet(move fd, deadline)? ?? return
     defer http.Socket.close(move s)

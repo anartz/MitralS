@@ -150,7 +150,7 @@ priv fn open_port(listen: str, port: u16) -> std.os.Fd needs { std.sys.Net } fai
 }
 
 pub fn main() -> u8 needs { std.sys.Host, std.os.Libc } {
-    provide { std.tasks.PoolTasks } {
+    provide { tls.Unaudited, std.tasks.PoolTasks } {
         run() catch {
             Wrong { text } => {
                 say("MitralS: $text")
@@ -161,7 +161,7 @@ pub fn main() -> u8 needs { std.sys.Host, std.os.Libc } {
     }
 }
 
-priv fn run() needs { std.sys.Host, std.os.Libc, std.tasks.Tasks } fails { Wrong } {
+priv fn run() needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, tls.Tls } fails { Wrong } {
     let o = read_options()? ?? return
     let places = find_places(o.to)?
     let source: MitralS.Source = if o.home { .Local { title: "MitralS at ${o.names[0]}" } }

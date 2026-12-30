@@ -109,21 +109,47 @@ requests on purpose, so that clients learn to try again. Give it its own root th
 trust store: `Settings.roots`, or `--roots` for the program. `tools/public.sh` does all that. Don't
 test against Let's Encrypt's real server.
 
-## Blood 0.0.26
+## Blood 0.0.28
 
-**Always the newest version of Blood**, here and in Vena Cava: that is the owner's rule. On 29 December
-2026 it is 0.0.26 (`toolchain: "0.0.26"`).
+**Always the newest version of Blood**, here and in Vena Cava: that is the owner's rule. On 30 December
+2026 it is 0.0.28 (`toolchain: "0.0.28"`).
 
-    https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz
-    SHA-256 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+    https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz
+    SHA-256 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
 
-Unpack it to `~/.blood/toolchains/v0.0.26` and run `blood toolchain default 0.0.26` with it. In that
+Unpack it to `~/.blood/toolchains/v0.0.28` and run `blood toolchain default 0.0.28` with it. In that
 folder, `share/skill/SKILL.md`, `std.sig` and `pkg.sig` describe the language and every function of this
 version. Most examples on the web are for others.
 
 When there is a newer one, change `toolchain` in `workspace.blood`, run `blood pkg lock`, mend what `blood check`
 refuses, repeat all checks, and measure the speeds in the README again. Both repositories change
 together, as Vena Cava has a copy of `lib/`.
+
+From 0.0.26 to 0.0.28:
+
+- `Grant` in `workspace.blood` names its `source`.
+- TLS is a service now, `tls.Tls`, that the program provides once in `main` (`tls.Unaudited`). Whatever
+  reads, writes or closes an encrypted connection has it among its `needs`, `http.Socket` too. A
+  connection only works with the provider that made it, so the library never provides one of its own.
+- `tls.Server` and `tls.Conn` take the place of `tls.TlsServer` and `tls.ServerHandshake`. They have to be
+  given back with `tls.Tls.close_server` and `tls.Tls.close`, which is why `Door.close` needs `tls.Tls`.
+
+Blood keeps all connections in a table since then, and each takes 2.6 kB more. Memory doesn't grow over
+repeated waves of 3,000 visitors. Both versions, measured five times each and taking turns:
+
+| | 0.0.26 | 0.0.28 |
+|---|---|---|
+| Size of the program | 1,678,000 bytes | 1,711,560 bytes |
+| Small answers | 18,849 a second | 18,584 |
+| Answers of 30 kB | 13,460 a second | 12,795 |
+| New visitors, each with a handshake | 2,877 a second | 2,924 |
+| One big file, TLS 1.3 | 1,072 MB a second | 994 |
+| One big file, TLS 1.2 | 761 MB a second | 775 |
+| Memory of an idle connection | 12.5 kB | 15.1 kB |
+
+With 0.0.28, everything in `tools/` was repeated, and also: Chromium 159 with both versions of TLS, 400 days
+and ten and a half years of renewals, clocks that are put right, 19 ways in which an authority can behave
+badly, 5,786 damaged greetings and requests, and a renewal in the middle of 3,042 visits. All went well.
 
 From 0.0.23 to 0.0.26 only `automatic.blood` had to change: `http.Pool` is gone, and the authority is
 asked through `http.Client` now (`http.ClientFetch`, with a new connection for each question, so that
@@ -177,7 +203,7 @@ What cost time here, found with 0.0.23:
 - MIT headers, short plain comments, no abbreviations in names.
 - Keep keys readable for their owner only, and never write one to a log.
 - The name is MitralS, chosen by the owner and spelled exactly like that, in code too: the package and
-  the namespace of the library are `MitralS`. A program can't be called so inside: `blood build` 0.0.26
+  the namespace of the library are `MitralS`. A program can't be called so inside: `blood build` 0.0.28
   refuses a `main` whose namespace begins with a capital, though `blood check` takes it. So the program
   is `mitrals`, and the demo `mitrals_demo`. The repository is `github.com/anartz/MitralS`.
 - Ask the owner before the first release.

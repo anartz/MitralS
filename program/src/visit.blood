@@ -97,12 +97,12 @@ priv fn visit_new(move arrival: MitralS.Arrival, address: str) -> Visit needs { 
     Visit { stage: .Coming { arrival: move arrival }, address: address.clone(), limit: .Handshake, since: now, due: now + HANDSHAKE_TIME, client_look: none, program_look: none }
 }
 
-priv fn visit_close(move v: Visit) needs { std.sys.Net } {
+priv fn visit_close(move v: Visit) needs { std.sys.Net, tls.Tls } {
     let Visit { stage, .. } = move v
     stage_close(move stage)
 }
 
-priv fn stage_close(move s: Stage) needs { std.sys.Net } {
+priv fn stage_close(move s: Stage) needs { std.sys.Net, tls.Tls } {
     match move s {
         .Away => {}
         .Coming { arrival } => arrival.close()
@@ -115,7 +115,7 @@ priv fn stage_close(move s: Stage) needs { std.sys.Net } {
     }
 }
 
-priv fn put_stage(mut v: Visit, move s: Stage) needs { std.sys.Net } { stage_close(std.mem.replace(mut v.stage, move s)) }
+priv fn put_stage(mut v: Visit, move s: Stage) needs { std.sys.Net, tls.Tls } { stage_close(std.mem.replace(mut v.stage, move s)) }
 
 /// How soon this visit has to go when there is no room for another one: 0 comes first, and
 /// `NEVER` is never.
@@ -134,7 +134,7 @@ priv fn turn_to_go(v: Visit, now: u64) -> u64 {
 /// Does all that can be done without waiting, and tells the poller what to look for. `news` tells
 /// whether the poller said something about the connection to the program.
 priv fn visit_step(mut v: Visit, door: MitralS.Door, places: Vec<std.sys.SocketAddr>, mut poll: std.sys.Poller, token: u64, news: bool) -> Step
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     let result: Step = .Stays
     match move std.mem.replace(mut v.stage, .Away) {
         .Away => return .Over
@@ -251,7 +251,7 @@ priv fn program_wish(t: Talk, p: MitralS.Line) -> std.sys.Interest {
 }
 
 /// One round. `Again` means that something moved.
-priv fn talk_round(mut t: Talk, address: str, places: Vec<std.sys.SocketAddr>) -> Step needs { std.sys.Net } {
+priv fn talk_round(mut t: Talk, address: str, places: Vec<std.sys.SocketAddr>) -> Step needs { std.sys.Net, tls.Tls } {
     if t.phase == .Leaving { return if t.line.leave() is .Blocked { .Stays } else { .Over } }
     let moved = false
     // First what is waiting to leave.
@@ -317,7 +317,7 @@ priv fn talk_round(mut t: Talk, address: str, places: Vec<std.sys.SocketAddr>) -
 }
 
 /// Ends the connection to the program behind.
-priv fn end_program(mut t: Talk) needs { std.sys.Net } {
+priv fn end_program(mut t: Talk) needs { std.sys.Net, tls.Tls } {
     let before = std.mem.replace(mut t.program, .None)
     if move before is .Some(p) { p.close() }
     let dial = std.mem.replace(mut t.dial, .None)
@@ -326,7 +326,7 @@ priv fn end_program(mut t: Talk) needs { std.sys.Net } {
 }
 
 /// Answers in place of the program, and ends the connection after that.
-priv fn answer_self(mut t: Talk, status: str, text: str) -> Step needs { std.sys.Net } {
+priv fn answer_self(mut t: Talk, status: str, text: str) -> Step needs { std.sys.Net, tls.Tls } {
     end_program(mut t)
     t.rx.clear()
     t.up.clear()
@@ -339,14 +339,14 @@ priv fn answer_self(mut t: Talk, status: str, text: str) -> Step needs { std.sys
     .Again
 }
 
-priv fn put_program(mut t: Talk, move fd: std.os.Fd) needs { std.sys.Net } {
+priv fn put_program(mut t: Talk, move fd: std.os.Fd) needs { std.sys.Net, tls.Tls } {
     let before = std.mem.replace(mut t.program, .Some(MitralS.Line.plain(move fd)))
     if move before is .Some(old) { old.close() }
     t.phase = .Asked
 }
 
 /// Begins to connect to the program, at the present place or one after it.
-priv fn go_there(mut t: Talk, places: Vec<std.sys.SocketAddr>) -> Step needs { std.sys.Net } {
+priv fn go_there(mut t: Talk, places: Vec<std.sys.SocketAddr>) -> Step needs { std.sys.Net, tls.Tls } {
     end_program(mut t)
     while t.place < places.len() {
         match move (try std.sys.Net.connect_start(places[t.place])) {
@@ -368,7 +368,7 @@ priv fn go_there(mut t: Talk, places: Vec<std.sys.SocketAddr>) -> Step needs { s
 }
 
 /// Looks whether the program has taken the connection.
-priv fn arrive_there(mut t: Talk, places: Vec<std.sys.SocketAddr>) -> Step needs { std.sys.Net } {
+priv fn arrive_there(mut t: Talk, places: Vec<std.sys.SocketAddr>) -> Step needs { std.sys.Net, tls.Tls } {
     if !t.dial_news { return .Stays }
     t.dial_news = false
     let dial = std.mem.replace(mut t.dial, .None)
@@ -387,7 +387,7 @@ priv fn arrive_there(mut t: Talk, places: Vec<std.sys.SocketAddr>) -> Step needs
 }
 
 /// Sends to the program what waits for it, and tells whether something moved.
-priv fn push_up(mut t: Talk) -> bool needs { std.sys.Net } {
+priv fn push_up(mut t: Talk) -> bool needs { std.sys.Net, tls.Tls } {
     let taken = std.mem.replace(mut t.program, .None)
     match move taken {
         .None => false
@@ -419,7 +419,7 @@ priv fn push_up(mut t: Talk) -> bool needs { std.sys.Net } {
 }
 
 /// Reads from the program, or from nobody if there is none.
-priv fn read_program(mut t: Talk, into_down: bool) -> MitralS.Flow needs { std.sys.Net } {
+priv fn read_program(mut t: Talk, into_down: bool) -> MitralS.Flow needs { std.sys.Net, tls.Tls } {
     let taken = std.mem.replace(mut t.program, .None)
     match move taken {
         .None => .Failed
@@ -434,7 +434,7 @@ priv fn read_program(mut t: Talk, into_down: bool) -> MitralS.Flow needs { std.s
 
 /// Brings the body of the request closer to the program. Without one, it only notices when the
 /// client leaves.
-priv fn pull_up(mut t: Talk) -> Step needs { std.sys.Net } {
+priv fn pull_up(mut t: Talk) -> Step needs { std.sys.Net, tls.Tls } {
     if is_sending(t) {
         if !t.up.is_empty() { return .Stays }
         if !t.rx.is_empty() {
@@ -456,7 +456,7 @@ priv fn pull_up(mut t: Talk) -> Step needs { std.sys.Net } {
 }
 
 /// Brings the answer closer to the client.
-priv fn pull_down(mut t: Talk) -> Step needs { std.sys.Net } {
+priv fn pull_down(mut t: Talk) -> Step needs { std.sys.Net, tls.Tls } {
     if t.phase == .Asked {
         match hear_answer(t.back.view_of(), t.ask) {
             .More => return match read_program(mut t, false) {
@@ -514,7 +514,7 @@ priv fn pull_down(mut t: Talk) -> Step needs { std.sys.Net } {
 }
 
 /// After an answer: the next request, or the end.
-priv fn end_answer(mut t: Talk) -> Step needs { std.sys.Net } {
+priv fn end_answer(mut t: Talk) -> Step needs { std.sys.Net, tls.Tls } {
     end_program(mut t)
     if t.closes || is_sending(t) {
         t.line.finish()
@@ -531,7 +531,7 @@ priv fn end_answer(mut t: Talk) -> Step needs { std.sys.Net } {
 }
 
 /// Carries bytes both ways, whatever they mean.
-priv fn tunnel_round(mut t: Talk, pushed: bool) -> Step needs { std.sys.Net } {
+priv fn tunnel_round(mut t: Talk, pushed: bool) -> Step needs { std.sys.Net, tls.Tls } {
     let moved = pushed
     let ended = false
     if t.up.is_empty() {
@@ -568,7 +568,7 @@ priv fn tunnel_round(mut t: Talk, pushed: bool) -> Step needs { std.sys.Net } {
 }
 
 /// What happens when the time for something is over.
-priv fn visit_late(mut v: Visit) -> Step needs { std.sys.Net } {
+priv fn visit_late(mut v: Visit) -> Step needs { std.sys.Net, tls.Tls } {
     match move std.mem.replace(mut v.stage, .Away) {
         .In { talk } => {
             let result: Step = match v.limit {

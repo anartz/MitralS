@@ -71,7 +71,7 @@ priv fn address_text(at: std.os.SockAddrIn) -> str {
 
 /// Serves until the program ends.
 priv fn serve(door: MitralS.Door, places: Vec<std.sys.SocketAddr>, secure: std.os.Fd, plain: Option<std.os.Fd>, port: u16)
-    needs { std.sys.Host, std.os.Libc, std.tasks.Tasks } fails { Wrong } {
+    needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, tls.Tls } fails { Wrong } {
     let poll = std.sys.Poll.open() catch { e => fail Wrong { text: "can't wait for clients: $e" } }
     let g = Gate { poll: move poll, visits: Vec.new_linear(), free: [], again: [], soonest: std.u64.MAX, most: most_visits(), crowd: 0, open: false, reopen: 0, said: "" }
     let failed = try serve_all(mut g, door, places, secure, plain, port)
@@ -82,7 +82,7 @@ priv fn serve(door: MitralS.Door, places: Vec<std.sys.SocketAddr>, secure: std.o
 }
 
 priv fn serve_all(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>, secure: std.os.Fd, plain: Option<std.os.Fd>, port: u16)
-    needs { std.sys.Host, std.os.Libc, std.tasks.Tasks } fails { Wrong } {
+    needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, tls.Tls } fails { Wrong } {
     door.tell(std.sys.Poller.waker(mut g.poll, NEWS) catch { e => fail Wrong { text: "can't wait for news: $e" } })
     let bell = std.sys.Poller.waker(mut g.poll, NEWS) catch { e => fail Wrong { text: "can't wait for news: $e" } }
     defer std.sys.Waker.release(move bell)
@@ -102,7 +102,7 @@ priv fn serve_all(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAdd
     }
 }
 
-priv fn tend(door: MitralS.Door, bell: std.sys.Waker, done: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+priv fn tend(door: MitralS.Door, bell: std.sys.Waker, done: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     door.look_after()
     done.store(true, .Release)
     bell.wake()
@@ -116,7 +116,7 @@ priv fn tell_news(mut g: Gate, door: MitralS.Door) needs { std.sys.Stdio } {
 
 /// Serves until `end`, or until the other thread is done.
 priv fn serve_until(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>, secure: std.os.Fd, plain: Option<std.os.Fd>, port: u16, end: u64, done: std.sync.Atomic<bool>)
-    needs { std.sys.Host, std.os.Libc } {
+    needs { std.sys.Host, std.os.Libc, tls.Tls } {
     let events: Vec<std.sys.PollEvent> = []
     let rung = false
     while !rung {
@@ -175,7 +175,7 @@ priv fn give_back(mut g: Gate) {
 
 /// Lets in those who wait at one of the ports.
 priv fn let_in(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>, secure: std.os.Fd, plain: Option<std.os.Fd>, from_plain: bool, port: u16)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.os.Libc, tls.Tls } {
     for _ in 0..64 {
         if is_full(g) && !make_room(mut g, door, places) { return close_gate(mut g, secure, plain, std.u64.MAX) }
         let got = if !from_plain { try std.sys.Net.accept_nonblocking(secure) } else if plain is .Some(fd) { try std.sys.Net.accept_nonblocking(fd) } else { return }
@@ -198,7 +198,7 @@ priv fn let_in(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>,
     }
 }
 
-priv fn place_visit(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>, move v: Visit) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn place_visit(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>, move v: Visit) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     let i = g.free.pop() ?? g.visits.len()
     if i == g.visits.len() { g.visits.push(.None) }
     put_visit(mut g, i, move v)
@@ -206,13 +206,13 @@ priv fn place_visit(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketA
     take_turn(mut g, door, places, i, false)
 }
 
-priv fn put_visit(mut g: Gate, i: u64, move v: Visit) needs { std.sys.Net } {
+priv fn put_visit(mut g: Gate, i: u64, move v: Visit) needs { std.sys.Net, tls.Tls } {
     let nothing = std.mem.replace(mut g.visits[i], .Some(move v))
     if move nothing is .Some(old) { visit_close(move old) }
 }
 
 /// Lets go of a visit.
-priv fn end_visit(mut g: Gate, i: u64, move v: Visit) needs { std.sys.Net } {
+priv fn end_visit(mut g: Gate, i: u64, move v: Visit) needs { std.sys.Net, tls.Tls } {
     visit_close(move v)
     g.free.push(i)
     give_back(mut g)
@@ -220,7 +220,7 @@ priv fn end_visit(mut g: Gate, i: u64, move v: Visit) needs { std.sys.Net } {
 }
 
 /// Goes on with one visit as far as it can.
-priv fn take_turn(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>, i: u64, news: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn take_turn(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>, i: u64, news: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     if i >= g.visits.len() { return }
     match move std.mem.replace(mut g.visits[i], .None) {
         .None => {}
@@ -236,7 +236,7 @@ priv fn take_turn(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAdd
 
 /// Ends the visits that can best be spared, if there are any, and of those the oldest. It ends some
 /// at once, as looking for them takes time.
-priv fn make_room(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn make_room(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     let now = std.sys.Clock.now()
     let turn = NEVER
     let first = now
@@ -268,7 +268,7 @@ priv fn make_room(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAdd
 
 /// Ends those whose time is over, and finds out when the next one's is. Looking at all of them
 /// twice in a second is enough.
-priv fn look_at_clock(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn look_at_clock(mut g: Gate, door: MitralS.Door, places: Vec<std.sys.SocketAddr>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     let now = std.sys.Clock.now()
     g.soonest = std.u64.MAX
     for i in 0..g.visits.len() {
