@@ -19,7 +19,7 @@ home, or from files.
 
 ## The program
 
-Needs Linux and Blood 0.0.28. The library works on Windows too; the program hasn't been tried there.
+Needs Linux and Blood 0.0.29. The library works on Windows too; the program hasn't been tried there.
 
 ```sh
 blood build mitrals.main --opt s -o MitralS
@@ -101,23 +101,23 @@ one loop, as [`program/src/gate.blood`](program/src/gate.blood) does, uses `Door
 
 ## Measured
 
-On 30 December 2026, on a machine with 4 cores, with nginx behind it and the clients on the same
+On 31 December 2026, on a machine with 4 cores, with nginx behind it and the clients on the same
 machine. Speeds are the middle one of five runs, with the least and the most. `tools/speed.sh` measures
-the same on yours.
+the same on yours. The wake-ups and the visit at its worst are from the day before, with Blood 0.0.28.
 
 | | |
 |---|---|
-| Size of the program | 1.7 MB |
+| Size of the program | 1.6 MB |
 | Memory when nobody is there | 4 MB |
 | Wake-ups when nobody is there | one an hour, after a dozen in the first hour |
-| Small answers | 18,600 a second (18,200 to 18,800) |
-| New visitors, each with a handshake | 2,920 a second (2,880 to 3,020) |
-| One big file, TLS 1.3 | 994 MB a second (952 to 1,046) |
-| One big file, TLS 1.2 | 775 MB a second (765 to 828) |
-| 5,000 connections that are kept open | 15.1 kB each (15.0 to 15.9) |
+| Small answers | 17,100 a second (16,600 to 17,400) |
+| New visitors, each with a handshake | 2,670 a second (2,560 to 2,730) |
+| One big file, TLS 1.3 | 899 MB a second (647 to 979) |
+| One big file, TLS 1.2 | 851 MB a second (827 to 943) |
+| 5,000 connections that are kept open | 14.5 kB each (14.0 to 15.9) |
 | A visit at its worst, stuck in both directions | 186 kB |
 
-One thread does all this. nginx alone, without encryption, gives 115,000 small answers.
+One thread does all this. nginx alone, without encryption, gives 99,000 small answers.
 
 ## Checked
 
@@ -160,7 +160,7 @@ o de ficheros.
 
 ## El programa
 
-Necesita Linux y Blood 0.0.28. La biblioteca funciona también en Windows; el programa no se ha probado ahí.
+Necesita Linux y Blood 0.0.29. La biblioteca funciona también en Windows; el programa no se ha probado ahí.
 
 ```sh
 blood build mitrals.main --opt s -o MitralS
@@ -225,23 +225,23 @@ elige su TLS una sola vez, en `main`, con `provide { tls.Unaudited, ... }`.
 
 ## Medido
 
-El 30 de diciembre de 2026, en una máquina de 4 núcleos, con nginx detrás y los clientes en la misma
+El 31 de diciembre de 2026, en una máquina de 4 núcleos, con nginx detrás y los clientes en la misma
 máquina. Las velocidades son la del medio de cinco veces, con la menor y la mayor. `tools/speed.sh` mide
-lo mismo en la tuya.
+lo mismo en la tuya. Los despertares y la visita en el peor caso son del día anterior, con Blood 0.0.28.
 
 | | |
 |---|---|
-| Tamaño del programa | 1,7 MB |
+| Tamaño del programa | 1,6 MB |
 | Memoria cuando no hay nadie | 4 MB |
 | Despertares cuando no hay nadie | uno por hora, tras una docena en la primera |
-| Respuestas pequeñas | 18.600 por segundo (de 18.200 a 18.800) |
-| Visitantes nuevos, cada uno con su saludo TLS | 2.920 por segundo (de 2.880 a 3.020) |
-| Un fichero grande, TLS 1.3 | 994 MB por segundo (de 952 a 1.046) |
-| Un fichero grande, TLS 1.2 | 775 MB por segundo (de 765 a 828) |
-| 5.000 conexiones que se quedan abiertas | 15,1 kB cada una (de 15,0 a 15,9) |
+| Respuestas pequeñas | 17.100 por segundo (de 16.600 a 17.400) |
+| Visitantes nuevos, cada uno con su saludo TLS | 2.670 por segundo (de 2.560 a 2.730) |
+| Un fichero grande, TLS 1.3 | 899 MB por segundo (de 647 a 979) |
+| Un fichero grande, TLS 1.2 | 851 MB por segundo (de 827 a 943) |
+| 5.000 conexiones que se quedan abiertas | 14,5 kB cada una (de 14,0 a 15,9) |
 | Una visita en el peor caso, atascada en los dos sentidos | 186 kB |
 
-Todo esto lo hace un solo hilo. nginx solo, sin cifrar, da 115.000 respuestas pequeñas.
+Todo esto lo hace un solo hilo. nginx solo, sin cifrar, da 99.000 respuestas pequeñas.
 
 ## Comprobado
 
