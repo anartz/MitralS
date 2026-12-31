@@ -136,7 +136,7 @@ PEBBLE=folder tools/public.sh    # certificates of a public authority, played by
 
 ## Thanks
 
-To **ph0sgene**, who read the code and reported what led to three fixes in the part for TLS 1.2
+To [**ph0sgene**](https://github.com/ph0sgene), who read the code and reported what led to three fixes in the part for TLS 1.2
 (31 December 2026).
 
 [MIT](LICENSE).
@@ -257,7 +257,7 @@ Las órdenes están [más arriba](#checked).
 
 ## Gracias
 
-A **ph0sgene**, que leyó el código e informó de lo que llevó a tres arreglos en la parte de TLS 1.2
+A [**ph0sgene**](https://github.com/ph0sgene), que leyó el código e informó de lo que llevó a tres arreglos en la parte de TLS 1.2
 (31 de diciembre de 2026).
 
 [MIT](LICENSE).
