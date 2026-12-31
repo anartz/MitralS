@@ -122,6 +122,14 @@ def raw(port, data, host="127.0.0.1"):
         while b := s.recv(9999): d += b
     except OSError: pass
     return d
+def greeting(v):
+    # The first message of a client, without a connection.
+    out = ssl.MemoryBIO(); t = V[v].wrap_bio(ssl.MemoryBIO(), out, server_hostname="localhost")
+    try: t.do_handshake()
+    except ssl.SSLWantReadError: return out.read()
+d = raw(P, greeting("1.2") + b"\x16\x03\x03\x00\x00")
+ok("a server that speaks TLS 1.3 too says so in 1.2", d[35:43], b"DOWNGRD\x01")
+ok("a record without anything in it, before there are keys", d[-7:], b"\x15\x03\x03\x00\x02\x02\x0a")
 ok("HTTP at the port for HTTPS", raw(P, b"GET /q?w HTTP/1.1\r\nHost: localhost:%d\r\n\r\n" % P).split(b"\r\n")[:2], [b"HTTP/1.1 301 Moved Permanently", b"Location: https://localhost:%d/q?w" % P])
 ok("the port for HTTP", raw(H, b"POST /q HTTP/1.1\r\nHost: localhost:%d\r\nContent-Length: 0\r\n\r\n" % H).split(b"\r\n")[:2], [b"HTTP/1.1 308 Permanent Redirect", b"Location: https://localhost:%d/q" % P])
 ok("a wrong name in a redirection", raw(H, b"GET / HTTP/1.1\r\nHost: a.org/evil?x\r\n\r\n")[:12], b"HTTP/1.1 400")

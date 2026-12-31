@@ -124,7 +124,7 @@ One thread does all this. nginx alone, without encryption, gives 115,000 small a
 ```sh
 blood check && blood test        # the parts
 tools/try.sh                     # the library: curl, openssl and Python talk to the demo
-tools/program.sh                 # the program: 82 checks from the outside
+tools/program.sh                 # the program: 84 checks from the outside
 PEBBLE=folder tools/public.sh    # certificates of a public authority, played by Pebble
 ```
 

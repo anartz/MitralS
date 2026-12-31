@@ -88,6 +88,13 @@ wrong, and memory went from 5.8 to 5.9 MB. In 5 minutes more, a certificate was 
 Chromium 159 ignores `--ssl-version-max=tls1.2`. To try TLS 1.2 with it, build a copy without the line
 with `speaks_newer` in `listen` (`arrival.blood`), and with `false` for `newer` in `begin_paper`.
 
+Until 31 December 2026, a client of TLS 1.2 could send records without anything in them for as long as it
+liked, before there were keys. `Door.advance` didn't come back meanwhile, so no time limit counted, and the
+one thread of the program served nobody else: one connection with 320 Mbit/s kept another visitor waiting
+for 24.7 of 25 s. In Vena Cava, each such connection took a whole core. Now the first of these records ends
+the connection, and the other visitor doesn't notice (46 ms at most, as without the attack). Whatever
+`Door.advance` does has to come to an end by itself, however much a client sends.
+
 If a client in Python reads and writes one TLS connection from two threads, Python itself fails now and
 then (9 of 600 tunnels, 0 of 600 with one thread). Don't take that for a fault of the server.
 
