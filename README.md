@@ -134,6 +134,11 @@ PEBBLE=folder tools/public.sh    # certificates of a public authority, played by
 - `tools/program.sh` also passes on an emulated PC of 2008 and an emulated Raspberry Pi 4.
 - **Not checked**: Let's Encrypt itself, other browsers, real ARM hardware, IPv6, a run of days.
 
+## Thanks
+
+To **ph0sgene**, who read the code and reported what led to three fixes in the part for TLS 1.2
+(31 December 2026).
+
 [MIT](LICENSE).
 
 ---
@@ -249,5 +254,10 @@ Las órdenes están [más arriba](#checked).
 - `tools/program.sh` pasa también en un PC de 2008 y en una Raspberry Pi 4, los dos emulados.
 - **Sin comprobar**: Let's Encrypt de verdad, otros navegadores, un ARM real, IPv6, días seguidos en
   marcha.
+
+## Gracias
+
+A **ph0sgene**, que leyó el código e informó de lo que llevó a tres arreglos en la parte de TLS 1.2
+(31 de diciembre de 2026).
 
 [MIT](LICENSE).
