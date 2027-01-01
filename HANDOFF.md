@@ -95,6 +95,13 @@ for 24.7 of 25 s. In Vena Cava, each such connection took a whole core. Now the 
 the connection, and the other visitor doesn't notice (46 ms at most, as without the attack). Whatever
 `Door.advance` does has to come to an end by itself, however much a client sends.
 
+Until 1 January 2027, a big upload with TLS 1.2 through `Door.greet` sometimes stopped halfway for good: 5 of 40
+with 200 MB each, several at once, and none of 102 with TLS 1.3. `carry` in `bridge.blood` held a piece for an end
+where something still waited to be sent, so the poller had to tell when that was gone. But reading from the same end
+sends what waits there as well (`tls.io.Stream.read` says so), and then there was nothing left to tell about.
+`couple_step` looks again in that case now: 0 of 71 stopped, and slow clients cost no more of the processor than
+before. The program doesn't use the bridge. It had 0 of 371 uploads and downloads stop.
+
 If a client in Python reads and writes one TLS connection from two threads, Python itself fails now and
 then (9 of 600 tunnels, 0 of 600 with one thread). Don't take that for a fault of the server.
 
