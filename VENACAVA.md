@@ -33,7 +33,7 @@ need more some day. `greet` runs in the tasks of the connections, so don't let i
 
 ## What is new for it
 
-This library needs Blood 0.0.29 now, so Vena Cava has to ask for that version too, in its `workspace.blood`.
+This library needs Blood 0.0.30 now, so Vena Cava has to ask for that version too, in its `workspace.blood`.
 
 No function changed its name, its parameters or its meaning. Since Blood 0.0.28 each of those above that
 opens, uses or closes connections needs `tls.Tls`, which `main` provides once, as `tls.Unaudited`. Vena

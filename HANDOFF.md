@@ -138,21 +138,26 @@ requests on purpose, so that clients learn to try again. Give it its own root th
 trust store: `Settings.roots`, or `--roots` for the program. `tools/public.sh` does all that. Don't
 test against Let's Encrypt's real server.
 
-## Blood 0.0.29
+## Blood 0.0.30
 
-**Always the newest version of Blood**, here and in Vena Cava: that is the owner's rule. On 31 December
-2026 it is 0.0.29 (`toolchain: "0.0.29"`).
+**Always the newest version of Blood**, here and in Vena Cava: that is the owner's rule. On 1 January
+2027 it is 0.0.30 (`toolchain: "0.0.30"`).
 
-    https://github.com/anomalyco/blood/releases/download/v0.0.29/blood-0.0.29-linux-x86_64.tar.gz
-    SHA-256 9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083
+    https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz
+    SHA-256 634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab
 
-Unpack it to `~/.blood/toolchains/v0.0.29` and run `blood toolchain default 0.0.29` with it. In that
+Unpack it to `~/.blood/toolchains/v0.0.30` and run `blood toolchain default 0.0.30` with it. In that
 folder, `share/skill/SKILL.md`, `std.sig` and `pkg.sig` describe the language and every function of this
 version. Most examples on the web are for others.
 
 When there is a newer one, change `toolchain` in `workspace.blood`, run `blood pkg lock`, mend what `blood check`
 refuses, repeat all checks, and measure the speeds in the README again. Both repositories change
 together, as Vena Cava has a copy of `lib/`.
+
+From 0.0.29 to 0.0.30 nothing had to change. On Linux both make the same program, byte for byte: for a PC, for
+any PC of 64 bits and for ARM. So what was measured and checked with 0.0.29 holds for 0.0.30. The parts and the
+three scripts for checks in `tools/` were run again all the same, and all went well. For Windows one function
+differs, in how it copies two bytes; it wasn't tried there. To build for ARM, Blood asks for clang 18 or newer now.
 
 From 0.0.28 to 0.0.29 one line had to change, in `bridge.blood`: `tls.Tls.open_client` asks which groups the
 client offers. An empty list means X25519 and then P-256, as 0.0.28 always did. Both versions, measured five
@@ -178,7 +183,7 @@ damaged greetings and requests, during which none of 6,009 ordinary visits faile
 also compiles for Windows. **Not repeated**: the tests on Windows itself, the simulated years and clocks, the
 authority that behaves badly, and a renewal in the middle of visits.
 
-Blood 0.0.29 refuses to work in a folder that asks for an older one. `BLOOD_TOOLCHAIN=local` in front of a
+Since 0.0.29, Blood refuses to work in a folder that asks for an older one. `BLOOD_TOOLCHAIN=local` in front of a
 command allows it.
 
 From 0.0.26 to 0.0.28:
@@ -260,6 +265,6 @@ What cost time here, found with 0.0.23:
 - Keep keys readable for their owner only, and never write one to a log.
 - The name is MitralS, chosen by the owner and spelled exactly like that, in code too: the package and
   the namespace of the library are `MitralS`. A program can't be called so inside: `blood check` and
-  `blood build` 0.0.29 refuse a `main` whose namespace begins with a capital. So the program
+  `blood build` 0.0.30 refuse a `main` whose namespace begins with a capital. So the program
   is `mitrals`, and the demo `mitrals_demo`. The repository is `github.com/anartz/MitralS`.
 - Ask the owner before the first release.
